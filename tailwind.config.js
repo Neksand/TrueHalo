@@ -9,20 +9,15 @@ export default {
     extend: {
       colors: {
         halo: {
-          50: "#fdf8f6",
-          100: "#f2e8e5",
           200: "#eaddd7",
           300: "#e0c2b7",
           400: "#d49785",
-          500: "#bf6c54",
-          600: "#a9543e",
           glow: "#ffaa77",
           accent: "#ff6b4a",
         },
         surface: {
           deep: "#0d0e12",
           card: "#15171e",
-          cardHover: "#1c1f29",
           border: "#282c37",
           subtle: "#1c1f2a",
         },

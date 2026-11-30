@@ -4,25 +4,9 @@
 
 @layer base {
   :root {
-    --bg-primary: #0d0e12;
-    --bg-secondary: #15171e;
-    --bg-tertiary: #1c1f2a;
-    --border-color: #282c37;
     --text-primary: #f8fafc;
-    --text-secondary: #94a3b8;
-    --halo-glow: rgba(255, 107, 74, 0.2);
     /* Window backdrop opacity, updated from React and persisted in SQLite. */
     --window-opacity: 0.92;
-  }
-
-  .light {
-    --bg-primary: #f8fafc;
-    --bg-secondary: #ffffff;
-    --bg-tertiary: #f1f5f9;
-    --border-color: #e2e8f0;
-    --text-primary: #0f172a;
-    --text-secondary: #64748b;
-    --halo-glow: rgba(255, 107, 74, 0.15);
   }
 
   html,

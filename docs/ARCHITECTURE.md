@@ -30,9 +30,8 @@ TrueHalo/
 │   │   ├── ai/                           # AI provider abstraction
 │   │   │   ├── provider.rs               # AiProvider trait
 │   │   │   ├── types.rs                  # Common provider types
-│   │   │   ├── openrouter.rs             # OpenRouter client & SSE stream
-│   │   │   ├── gemini.rs                 # Google Gemini API client
-│   │   │   └── openai.rs                 # OpenAI API client
+│   │   │   ├── openai_compat.rs          # OpenAI, OpenRouter & local servers (one client)
+│   │   │   └── gemini.rs                 # Google Gemini API client
 │   │   ├── auth/
 │   │   │   ├── keychain.rs               # macOS: Security.framework Keychain
 │   │   │   ├── windows_store.rs          # Windows: Credential Manager (keyring)

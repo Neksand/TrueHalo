@@ -22,22 +22,6 @@ pub struct ChatMessage {
     pub content: Vec<ContentPart>,
 }
 
-impl ChatMessage {
-    pub fn user_text(text: impl Into<String>) -> Self {
-        Self {
-            role: MessageRole::User,
-            content: vec![ContentPart::Text { text: text.into() }],
-        }
-    }
-
-    pub fn assistant_text(text: impl Into<String>) -> Self {
-        Self {
-            role: MessageRole::Assistant,
-            content: vec![ContentPart::Text { text: text.into() }],
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelPricing {
     pub prompt: Option<String>,
@@ -78,10 +62,4 @@ pub enum StreamEventPayload {
     Error {
         message: String,
     },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StreamEvent {
-    pub stream_id: String,
-    pub payload: StreamEventPayload,
 }

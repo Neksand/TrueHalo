@@ -8,32 +8,11 @@
 //! `~/.local/share/truehalo/credentials/`. The file store is only consulted
 //! when the Secret Service itself is unusable — never as a second opinion.
 
+pub use super::common::repair_credentials;
+use super::common::KeychainError;
+use super::{account_for, SERVICE_NAME};
 use keyring::Entry;
-use std::fmt;
 use std::path::PathBuf;
-
-const SERVICE_NAME: &str = "com.truehalo.desktop";
-
-#[derive(Debug)]
-pub enum KeychainError {
-    Store(String),
-    NotFound,
-}
-
-impl fmt::Display for KeychainError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            KeychainError::Store(e) => write!(f, "Credential store error: {}", e),
-            KeychainError::NotFound => write!(f, "Credential not found in the credential store"),
-        }
-    }
-}
-
-impl std::error::Error for KeychainError {}
-
-fn account_for(provider: &str) -> String {
-    format!("provider:{}", provider.to_lowercase())
-}
 
 fn fallback_path(provider: &str) -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
@@ -145,19 +124,4 @@ pub fn has_credential(provider: &str) -> bool {
         },
         Err(_) => read_fallback(provider).is_ok(),
     }
-}
-
-/// Rewrite every stored credential so it lives in the working store.
-pub fn repair_credentials(providers: &[&str]) -> Vec<(String, bool)> {
-    providers
-        .iter()
-        .map(|provider| {
-            let ok = match get_credential(provider) {
-                Ok(secret) => save_credential(provider, &secret).is_ok(),
-                Err(KeychainError::NotFound) => true,
-                Err(_) => false,
-            };
-            ((*provider).to_string(), ok)
-        })
-        .collect()
 }

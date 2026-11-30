@@ -1,10 +1,9 @@
+use super::{account_for, SERVICE_NAME};
 use security_framework::item::{ItemClass, ItemSearchOptions};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
 use std::fmt;
-
-const SERVICE_NAME: &str = "com.truehalo.desktop";
 
 #[derive(Debug)]
 pub enum KeychainError {
@@ -34,10 +33,6 @@ impl From<security_framework::base::Error> for KeychainError {
             KeychainError::SecError(err)
         }
     }
-}
-
-fn account_for(provider: &str) -> String {
-    format!("provider:{}", provider.to_lowercase())
 }
 
 /// Store a credential.

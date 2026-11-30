@@ -1,0 +1,493 @@
+//! OpenAI-compatible chat providers.
+//!
+//! OpenAI, OpenRouter and local servers (Ollama, LM Studio, llama.cpp) all speak
+//! the same `/models` + `/chat/completions` protocol. They differ only in the
+//! base URL, extra headers, read timeout and how their model catalog is shaped,
+//! so one client parameterized by [`CompatKind`] serves all three.
+
+use super::provider::AiProvider;
+use super::types::{
+    ChatMessage, CompletionRequest, ContentPart, MessageRole, ModelInfo, ModelPricing,
+    StreamEventPayload,
+};
+use anyhow::{anyhow, Context, Result};
+use async_trait::async_trait;
+use eventsource_stream::Eventsource;
+use futures_util::StreamExt;
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CompatKind {
+    OpenAi,
+    OpenRouter,
+    Local,
+}
+
+pub struct OpenAiCompatProvider {
+    kind: CompatKind,
+    base_url: String,
+    api_key: String,
+    client: reqwest::Client,
+}
+
+impl OpenAiCompatProvider {
+    pub fn openai(api_key: String) -> Self {
+        Self::new(CompatKind::OpenAi, "https://api.openai.com/v1", api_key)
+    }
+
+    pub fn openrouter(api_key: String) -> Self {
+        Self::new(
+            CompatKind::OpenRouter,
+            "https://openrouter.ai/api/v1",
+            api_key,
+        )
+    }
+
+    /// Local servers need an endpoint, not a key; an empty key is sent as-is.
+    pub fn local(base_url: String, api_key: String) -> Self {
+        Self::new(CompatKind::Local, &base_url, api_key)
+    }
+
+    fn new(kind: CompatKind, base_url: &str, api_key: String) -> Self {
+        // Local models can take a while to load and stream.
+        let read_timeout = if kind == CompatKind::Local { 300 } else { 120 };
+        Self {
+            kind,
+            base_url: base_url.trim().trim_end_matches('/').to_string(),
+            api_key,
+            client: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(15))
+                .read_timeout(std::time::Duration::from_secs(read_timeout))
+                .build()
+                .unwrap_or_default(),
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self.kind {
+            CompatKind::OpenAi => "OpenAI",
+            CompatKind::OpenRouter => "OpenRouter",
+            CompatKind::Local => "Local server",
+        }
+    }
+
+    fn models_url(&self) -> String {
+        format!("{}/models", self.base_url)
+    }
+
+    fn chat_url(&self) -> String {
+        format!("{}/chat/completions", self.base_url)
+    }
+
+    fn headers(&self) -> Result<HeaderMap> {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+
+        let key = self.api_key.trim();
+        let auth = format!("Bearer {key}");
+        if self.kind == CompatKind::Local {
+            if !key.is_empty() {
+                if let Ok(value) = HeaderValue::from_str(&auth) {
+                    headers.insert(AUTHORIZATION, value);
+                }
+            }
+        } else {
+            headers.insert(
+                AUTHORIZATION,
+                HeaderValue::from_str(&auth).context(
+                    "API key contains characters that cannot be sent in an HTTP header; paste it again",
+                )?,
+            );
+        }
+
+        if self.kind == CompatKind::OpenRouter {
+            headers.insert(
+                "HTTP-Referer",
+                HeaderValue::from_static("https://truehalo.app"),
+            );
+            headers.insert("X-Title", HeaderValue::from_static("TrueHalo"));
+        }
+        Ok(headers)
+    }
+
+    fn model_from_openai(item: CompatModelItem) -> Option<ModelInfo> {
+        if !(item.id.starts_with("gpt-")
+            || item.id.starts_with("o1")
+            || item.id.starts_with("chatgpt"))
+        {
+            return None;
+        }
+        let supports_vision =
+            item.id.contains("4o") || item.id.contains("vision") || item.id.contains("o1");
+        Some(ModelInfo {
+            name: item.id.clone(),
+            id: item.id,
+            description: None,
+            context_length: Some(128_000),
+            supports_vision,
+            pricing: None,
+        })
+    }
+
+    fn model_from_openrouter(item: CompatModelItem) -> ModelInfo {
+        let supports_vision = item
+            .architecture
+            .and_then(|a| a.modality)
+            .map(|m| m.contains("image"))
+            .unwrap_or(false);
+        let pricing = item.pricing.map(|p| ModelPricing {
+            prompt: p.prompt,
+            completion: p.completion,
+        });
+        ModelInfo {
+            name: item.name.unwrap_or_else(|| item.id.clone()),
+            id: item.id,
+            description: item.description,
+            context_length: item.context_length,
+            supports_vision,
+            pricing,
+        }
+    }
+
+    fn model_from_local(id: String) -> ModelInfo {
+        let supports_vision = looks_like_vision_model(&id);
+        ModelInfo {
+            name: id.clone(),
+            id,
+            description: None,
+            context_length: None,
+            supports_vision,
+            pricing: None,
+        }
+    }
+
+    /// Local servers may not expose the OpenAI catalog, so fall back to
+    /// Ollama's native `/api/tags`.
+    async fn local_models_fallback(&self) -> Result<Vec<ModelInfo>> {
+        let tags_url = format!(
+            "{}/api/tags",
+            self.base_url.trim_end_matches("/v1").trim_end_matches('/')
+        );
+        let resp = self
+            .client
+            .get(&tags_url)
+            .send()
+            .await
+            .context("Failed to connect to the local server")?;
+        if !resp.status().is_success() {
+            let err_text = resp.text().await.unwrap_or_default();
+            return Err(anyhow!("Local server error: {}", err_text));
+        }
+        let body: OllamaTagsResponse = resp
+            .json()
+            .await
+            .context("Failed to parse the local model list")?;
+        Ok(body
+            .models
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|m| m.name)
+            .map(Self::model_from_local)
+            .collect())
+    }
+}
+
+#[derive(Deserialize)]
+struct CompatModelsResponse {
+    data: Option<Vec<CompatModelItem>>,
+}
+
+#[derive(Deserialize)]
+struct CompatModelItem {
+    id: String,
+    name: Option<String>,
+    description: Option<String>,
+    context_length: Option<u64>,
+    architecture: Option<CompatArchitecture>,
+    pricing: Option<CompatPricing>,
+}
+
+#[derive(Deserialize)]
+struct CompatArchitecture {
+    modality: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CompatPricing {
+    prompt: Option<String>,
+    completion: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OllamaTagsResponse {
+    models: Option<Vec<OllamaTagItem>>,
+}
+
+#[derive(Deserialize)]
+struct OllamaTagItem {
+    name: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CompatChatPayload {
+    model: String,
+    messages: Vec<CompatMessage>,
+    stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<CompatStreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct CompatStreamOptions {
+    include_usage: bool,
+}
+
+#[derive(Serialize)]
+struct CompatMessage {
+    role: String,
+    content: Value,
+}
+
+fn convert_messages(messages: Vec<ChatMessage>) -> Vec<CompatMessage> {
+    messages
+        .into_iter()
+        .map(|msg| {
+            let role = match msg.role {
+                MessageRole::System => "system",
+                MessageRole::User => "user",
+                MessageRole::Assistant => "assistant",
+            }
+            .to_string();
+
+            let has_images = msg
+                .content
+                .iter()
+                .any(|p| !matches!(p, ContentPart::Text { .. }));
+
+            let content = if has_images {
+                Value::Array(
+                    msg.content
+                        .into_iter()
+                        .map(|part| match part {
+                            ContentPart::Text { text } => {
+                                serde_json::json!({ "type": "text", "text": text })
+                            }
+                            ContentPart::ImageUrl { url } => serde_json::json!({
+                                "type": "image_url", "image_url": { "url": url }
+                            }),
+                            ContentPart::ImageBase64 { media_type, data } => serde_json::json!({
+                                "type": "image_url",
+                                "image_url": { "url": format!("data:{media_type};base64,{data}") }
+                            }),
+                        })
+                        .collect(),
+                )
+            } else {
+                let text = msg
+                    .content
+                    .into_iter()
+                    .filter_map(|p| match p {
+                        ContentPart::Text { text } => Some(text),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Value::String(text)
+            };
+
+            CompatMessage { role, content }
+        })
+        .collect()
+}
+
+fn looks_like_vision_model(id: &str) -> bool {
+    let lower = id.to_lowercase();
+    [
+        "vision",
+        "llava",
+        "moondream",
+        "minicpm",
+        "qwen2-vl",
+        "qwen-vl",
+        "bakllava",
+        "obsidian",
+    ]
+    .iter()
+    .any(|hint| lower.contains(hint))
+}
+
+#[async_trait]
+impl AiProvider for OpenAiCompatProvider {
+    fn provider_id(&self) -> &'static str {
+        match self.kind {
+            CompatKind::OpenAi => "openai",
+            CompatKind::OpenRouter => "openrouter",
+            CompatKind::Local => "local",
+        }
+    }
+
+    async fn list_models(&self) -> Result<Vec<ModelInfo>> {
+        let resp = self
+            .client
+            .get(self.models_url())
+            .headers(self.headers()?)
+            .send()
+            .await
+            .with_context(|| format!("Failed to connect to {}", self.label()))?;
+
+        if resp.status().is_success() {
+            if self.kind == CompatKind::Local {
+                // A 200 with an unusable body still means "try Ollama's tags".
+                if let Ok(body) = resp.json::<CompatModelsResponse>().await {
+                    let models: Vec<ModelInfo> = body
+                        .data
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|item| Self::model_from_local(item.id))
+                        .collect();
+                    if !models.is_empty() {
+                        return Ok(models);
+                    }
+                }
+                return self.local_models_fallback().await;
+            }
+
+            let body: CompatModelsResponse = resp
+                .json()
+                .await
+                .with_context(|| format!("Failed to parse {} models response", self.label()))?;
+            let models: Vec<ModelInfo> = match self.kind {
+                CompatKind::OpenAi => body
+                    .data
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(Self::model_from_openai)
+                    .collect(),
+                _ => body
+                    .data
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(Self::model_from_openrouter)
+                    .collect(),
+            };
+            return Ok(models);
+        }
+
+        let err_text = resp.text().await.unwrap_or_default();
+        if self.kind == CompatKind::Local {
+            return self.local_models_fallback().await;
+        }
+        Err(anyhow!("{} API error: {}", self.label(), err_text))
+    }
+
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        event_tx: mpsc::Sender<StreamEventPayload>,
+        mut cancel_rx: oneshot::Receiver<()>,
+    ) -> Result<()> {
+        let payload = CompatChatPayload {
+            model: request.model,
+            messages: convert_messages(request.messages),
+            stream: true,
+            // Only OpenAI reliably reports usage inside the stream.
+            stream_options: (self.kind == CompatKind::OpenAi).then_some(CompatStreamOptions {
+                include_usage: true,
+            }),
+            temperature: request.temperature,
+            max_tokens: request.max_tokens,
+        };
+
+        let resp = self
+            .client
+            .post(self.chat_url())
+            .headers(self.headers()?)
+            .json(&payload)
+            .send()
+            .await
+            .with_context(|| format!("Failed to connect to {}", self.label()))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            let err_msg = format!("{} HTTP {}: {}", self.label(), status, err_body);
+            let _ = event_tx
+                .send(StreamEventPayload::Error {
+                    message: err_msg.clone(),
+                })
+                .await;
+            return Err(anyhow!(err_msg));
+        }
+
+        let mut stream = resp.bytes_stream().eventsource();
+        let done = StreamEventPayload::Done {
+            prompt_tokens: None,
+            completion_tokens: None,
+            total_tokens: None,
+        };
+
+        loop {
+            tokio::select! {
+                _ = &mut cancel_rx => {
+                    tracing::info!("{} generation cancelled", self.label());
+                    let _ = event_tx.send(done).await;
+                    return Ok(());
+                }
+                event_opt = stream.next() => {
+                    match event_opt {
+                        Some(Ok(event)) => {
+                            if event.data == "[DONE]" {
+                                let _ = event_tx.send(done).await;
+                                break;
+                            }
+
+                            if let Ok(parsed) = serde_json::from_str::<Value>(&event.data) {
+                                if let Some(content) = parsed["choices"][0]["delta"]["content"].as_str() {
+                                    if !content.is_empty() {
+                                        let _ = event_tx.send(StreamEventPayload::Delta {
+                                            text: content.to_string(),
+                                        }).await;
+                                    }
+                                }
+
+                                if let Some(usage) = parsed.get("usage") {
+                                    let prompt_tokens = usage["prompt_tokens"].as_u64().map(|v| v as u32);
+                                    let completion_tokens = usage["completion_tokens"].as_u64().map(|v| v as u32);
+                                    let total_tokens = usage["total_tokens"].as_u64().map(|v| v as u32);
+
+                                    if prompt_tokens.is_some() || completion_tokens.is_some() {
+                                        let _ = event_tx.send(StreamEventPayload::Done {
+                                            prompt_tokens,
+                                            completion_tokens,
+                                            total_tokens,
+                                        }).await;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        Some(Err(err)) => {
+                            let _ = event_tx.send(StreamEventPayload::Error {
+                                message: format!("{} stream error: {}", self.label(), err),
+                            }).await;
+                            break;
+                        }
+                        None => {
+                            let _ = event_tx.send(done).await;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+}

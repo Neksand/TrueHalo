@@ -19,11 +19,8 @@ pub fn grab(options: &CaptureOptions, output: &Path) -> Result<bool> {
         // -i: interactive marquee region or window selection
         cmd.arg("-i");
     } else {
-        // -m: main monitor, -C: include the cursor
+        // -m: main monitor
         cmd.arg("-m");
-        if options.show_cursor {
-            cmd.arg("-C");
-        }
     }
 
     cmd.arg(output);

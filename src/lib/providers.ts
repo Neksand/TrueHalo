@@ -1,4 +1,5 @@
-import { ProviderId } from "./types";
+import { tauriApi } from "./tauri";
+import { ModelInfo, ProviderId } from "./types";
 
 /** One entry per AI provider; shared by Settings and the setup wizard. */
 export interface ProviderInfo {
@@ -42,3 +43,17 @@ export const PROVIDERS: ProviderInfo[] = [
     blurb: "Ollama, LM Studio or any OpenAI-compatible server. No key needed.",
   },
 ];
+
+/** Cached model catalog for a provider (no Keychain access, so no OS prompt). */
+export async function readCatalog(provider: ProviderId): Promise<ModelInfo[] | null> {
+  try {
+    const raw = await tauriApi.getPreference(`catalog:${provider}`);
+    return raw ? (JSON.parse(raw) as ModelInfo[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeCatalog(provider: ProviderId, models: ModelInfo[]): Promise<void> {
+  await tauriApi.setPreference(`catalog:${provider}`, JSON.stringify(models));
+}

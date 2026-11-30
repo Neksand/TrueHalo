@@ -23,8 +23,6 @@ mod platform;
 pub struct CaptureOptions {
     /// Interactive marquee / window selection instead of the whole main display.
     pub interactive: bool,
-    /// Include the mouse cursor in the picture (non-interactive captures only).
-    pub show_cursor: bool,
     /// Downscale + re-encode so the payload stays small (token/cost friendly).
     pub compress: bool,
     /// Longest edge in pixels after downscaling.
@@ -43,7 +41,6 @@ impl Default for CaptureOptions {
     fn default() -> Self {
         Self {
             interactive: false,
-            show_cursor: false,
             compress: true,
             max_dimension: 1568,
             quality: 80,

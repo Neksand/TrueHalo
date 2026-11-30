@@ -1,29 +1,25 @@
 pub mod gemini;
-pub mod local;
-pub mod openai;
-pub mod openrouter;
+pub mod openai_compat;
 pub mod provider;
 pub mod types;
 
 use anyhow::{anyhow, Result};
 use gemini::GeminiProvider;
-use local::LocalProvider;
-use openai::OpenAiProvider;
-use openrouter::OpenRouterProvider;
+use openai_compat::OpenAiCompatProvider;
 use provider::AiProvider;
 
 pub fn get_provider(provider_id: &str, api_key: String) -> Result<Box<dyn AiProvider>> {
     match provider_id.to_lowercase().as_str() {
-        "openrouter" => Ok(Box::new(OpenRouterProvider::new(api_key))),
+        "openrouter" => Ok(Box::new(OpenAiCompatProvider::openrouter(api_key))),
         "gemini" | "google" => Ok(Box::new(GeminiProvider::new(api_key))),
-        "openai" => Ok(Box::new(OpenAiProvider::new(api_key))),
+        "openai" => Ok(Box::new(OpenAiCompatProvider::openai(api_key))),
         other => Err(anyhow!("Unsupported AI provider: {}", other)),
     }
 }
 
 /// Local servers need an endpoint, not just a key.
 pub fn get_local_provider(base_url: String, api_key: String) -> Box<dyn AiProvider> {
-    Box::new(LocalProvider::new(base_url, api_key))
+    Box::new(OpenAiCompatProvider::local(base_url, api_key))
 }
 
 #[cfg(test)]
@@ -66,11 +62,21 @@ mod tests {
 
     #[test]
     fn test_chat_message_creation() {
-        let user_msg = ChatMessage::user_text("What is TrueHalo?");
+        let user_msg = ChatMessage {
+            role: MessageRole::User,
+            content: vec![ContentPart::Text {
+                text: "What is TrueHalo?".to_string(),
+            }],
+        };
         assert_eq!(user_msg.role, MessageRole::User);
         assert_eq!(user_msg.content.len(), 1);
 
-        let assistant_msg = ChatMessage::assistant_text("TrueHalo is an AI overlay.");
+        let assistant_msg = ChatMessage {
+            role: MessageRole::Assistant,
+            content: vec![ContentPart::Text {
+                text: "TrueHalo is an AI overlay.".to_string(),
+            }],
+        };
         assert_eq!(assistant_msg.role, MessageRole::Assistant);
         assert_eq!(assistant_msg.content.len(), 1);
     }

@@ -14,6 +14,13 @@ import {
   UsageSummary,
 } from "./types";
 
+/** Tauri rejects with plain strings, so `instanceof Error` alone hides the cause. */
+export function errorText(err: unknown, fallback: string): string {
+  if (typeof err === "string" && err.trim()) return err;
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
 export const tauriApi = {
   // Keychain auth
   async hasApiKey(provider: ProviderId): Promise<boolean> {
@@ -156,10 +163,6 @@ export const tauriApi = {
   },
 
   // Window Management
-  async toggleOverlay(): Promise<void> {
-    await invoke("toggle_overlay");
-  },
-
   async quickHide(): Promise<void> {
     await invoke("quick_hide");
   },

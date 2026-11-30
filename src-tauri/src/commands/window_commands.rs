@@ -1,23 +1,6 @@
 use tauri::{command, AppHandle, Manager};
 
 #[command]
-pub fn toggle_overlay(app: AppHandle) -> Result<(), String> {
-    if app.get_webview_window("main").is_none() {
-        return Err("Main window not found".to_string());
-    }
-
-    if crate::overlay::is_visible(&app) {
-        crate::overlay::hide(&app);
-    } else {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-        }
-        crate::overlay::show(&app);
-    }
-    Ok(())
-}
-
-#[command]
 pub fn quick_hide(app: AppHandle) -> Result<(), String> {
     if app.get_webview_window("main").is_none() {
         return Err("Main window not found".to_string());
@@ -48,68 +31,64 @@ pub fn set_always_on_top(app: AppHandle, always_on_top: bool) -> Result<(), Stri
     }
 }
 
-/// Toggle the native backdrop blur (vibrancy / acrylic) behind the translucent UI.
-#[command]
-pub fn set_vibrancy(app: AppHandle, enabled: bool) -> Result<bool, String> {
-    #[cfg(windows)]
-    {
-        use window_vibrancy::{apply_acrylic, clear_acrylic};
-
-        if let Some(window) = app.get_webview_window("main") {
-            let result: Result<(), window_vibrancy::Error> = if enabled {
-                // Dark acrylic tint that matches the overlay theme.
-                apply_acrylic(&window, Some((18, 18, 18, 160)))
-            } else {
-                clear_acrylic(&window)
-            };
-
-            match result {
-                Ok(()) => {
-                    tracing::info!("Windows window acrylic set to: {}", enabled);
-                    return Ok(true);
-                }
-                Err(err) => {
-                    tracing::warn!("Could not update Windows acrylic: {}", err);
-                    return Ok(false);
-                }
-            }
-        }
-    }
-
+/// Apply or clear the native backdrop blur (vibrancy / acrylic).
+///
+/// Returns false when the platform cannot provide it or the compositor
+/// refused, so the UI can turn the switch back off instead of lying.
+pub fn apply_backdrop(window: &tauri::WebviewWindow, enabled: bool) -> bool {
     #[cfg(target_os = "macos")]
     {
         use window_vibrancy::{
             apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
         };
 
-        if let Some(window) = app.get_webview_window("main") {
-            let result: Result<(), window_vibrancy::Error> = if enabled {
-                apply_vibrancy(
-                    &window,
-                    // `hudWindow` keeps text readable on dark surfaces.
-                    NSVisualEffectMaterial::HudWindow,
-                    Some(NSVisualEffectState::Active),
-                    Some(16.0),
-                )
-            } else {
-                clear_vibrancy(&window).map(|_| ())
-            };
-
-            match result {
-                Ok(()) => {
-                    tracing::info!("macOS window vibrancy set to: {}", enabled);
-                    return Ok(true);
-                }
-                Err(err) => {
-                    tracing::warn!("Could not update macOS vibrancy: {}", err);
-                    return Ok(false);
-                }
+        let result = if enabled {
+            // `hudWindow` keeps text readable on dark surfaces.
+            apply_vibrancy(
+                window,
+                NSVisualEffectMaterial::HudWindow,
+                Some(NSVisualEffectState::Active),
+                Some(16.0),
+            )
+        } else {
+            clear_vibrancy(window).map(|_| ())
+        };
+        match result {
+            Ok(()) => {
+                tracing::info!("macOS vibrancy set to: {}", enabled);
+                return true;
             }
+            Err(err) => tracing::warn!("Could not update macOS vibrancy: {}", err),
         }
     }
 
-    let _ = (app, enabled);
-    Ok(false)
+    #[cfg(windows)]
+    {
+        // Dark acrylic tint that matches the overlay theme.
+        let result = if enabled {
+            window_vibrancy::apply_acrylic(window, Some((18, 18, 18, 160)))
+        } else {
+            window_vibrancy::clear_acrylic(window)
+        };
+        match result {
+            Ok(()) => {
+                tracing::info!("Windows acrylic set to: {}", enabled);
+                return true;
+            }
+            Err(err) => tracing::warn!("Could not update Windows acrylic: {}", err),
+        }
+    }
+
+    let _ = (window, enabled);
+    false
+}
+
+#[command]
+pub fn set_vibrancy(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    Ok(app
+        .get_webview_window("main")
+        .map(|window| apply_backdrop(&window, enabled))
+        .unwrap_or(false))
 }
 
 /// Let mouse events pass through the overlay (click-through mode).

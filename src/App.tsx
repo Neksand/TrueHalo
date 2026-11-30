@@ -20,6 +20,24 @@ import {
   parseProfiles,
 } from "./lib/profiles";
 
+const ENUM_VALUES: Partial<Record<keyof AppSettings, readonly string[]>> = {
+  compressionPreset: ["quality", "balanced", "speed"],
+  textMode: ["auto", "image", "text"],
+};
+
+/** Coerce a stored preference string back to the type of its default. */
+function coerceSetting<K extends keyof AppSettings>(key: K, raw: string | null): AppSettings[K] {
+  const fallback = DEFAULT_SETTINGS[key];
+  if (raw === null || raw.trim() === "") return fallback;
+  if (typeof fallback === "number") {
+    const parsed = Number(raw);
+    return (Number.isFinite(parsed) ? parsed : fallback) as AppSettings[K];
+  }
+  if (typeof fallback === "boolean") return (raw === "true") as AppSettings[K];
+  const allowed = ENUM_VALUES[key];
+  return ((allowed && !allowed.includes(raw)) ? fallback : raw) as AppSettings[K];
+}
+
 const PREF_KEYS: Record<keyof AppSettings, string> = {
   windowOpacity: "window_opacity",
   vibrancy: "vibrancy",
@@ -87,54 +105,21 @@ export const App: React.FC = () => {
     (async () => {
       let storedProvider: string | null = null;
       try {
+        const keys = Object.keys(PREF_KEYS) as (keyof AppSettings)[];
         const [
+          stored,
           providerPref,
           modelPref,
-          opacityPref,
-          protection,
-          vibrancy,
-          hideFromDock,
-          alwaysOnTop,
-          compress,
-          preset,
-          hideOnCapture,
-          hotkeyTogglePref,
-          hotkeyRegionPref,
-          hotkeyFullscreenPref,
-          textModePref,
           customActionsPref,
           profilesPref,
           activeProfilePref,
-          hideTaskbarPref,
-          clickThroughPref,
-          keepImagesPref,
-          ephemeralPref,
-          localEndpointPref,
-          tokenBudgetPref,
         ] = await Promise.all([
+          Promise.all(keys.map((key) => tauriApi.getPreference(PREF_KEYS[key]))),
           tauriApi.getPreference("active_provider"),
           tauriApi.getPreference("active_model"),
-          tauriApi.getPreference(PREF_KEYS.windowOpacity),
-          tauriApi.getPreference(PREF_KEYS.excludeScreenRecord),
-          tauriApi.getPreference(PREF_KEYS.vibrancy),
-          tauriApi.getPreference(PREF_KEYS.hideFromDock),
-          tauriApi.getPreference(PREF_KEYS.alwaysOnTop),
-          tauriApi.getPreference(PREF_KEYS.compressScreenshots),
-          tauriApi.getPreference(PREF_KEYS.compressionPreset),
-          tauriApi.getPreference(PREF_KEYS.hideWindowOnCapture),
-          tauriApi.getPreference(PREF_KEYS.hotkeyToggle),
-          tauriApi.getPreference(PREF_KEYS.hotkeyRegion),
-          tauriApi.getPreference(PREF_KEYS.hotkeyFullscreen),
-          tauriApi.getPreference(PREF_KEYS.textMode),
           tauriApi.getPreference(CUSTOM_ACTIONS_PREF),
           tauriApi.getPreference(PROFILES_PREF),
           tauriApi.getPreference(ACTIVE_PROFILE_PREF),
-          tauriApi.getPreference(PREF_KEYS.hideFromTaskbar),
-          tauriApi.getPreference(PREF_KEYS.clickThrough),
-          tauriApi.getPreference(PREF_KEYS.keepImagesInHistory),
-          tauriApi.getPreference(PREF_KEYS.ephemeralHistory),
-          tauriApi.getPreference(PREF_KEYS.localEndpoint),
-          tauriApi.getPreference(PREF_KEYS.tokenBudget),
         ]);
 
         setCustomActions(parseCustomActions(customActionsPref));
@@ -145,8 +130,14 @@ export const App: React.FC = () => {
           setActiveProfileId(activeProfilePref);
         }
 
+        const loaded = Object.fromEntries(
+          keys.map((key, i) => [key, coerceSetting(key, stored[i])]),
+        ) as unknown as AppSettings;
+        loaded.localEndpoint = loaded.localEndpoint.trim() || DEFAULT_SETTINGS.localEndpoint;
+        if (loaded.tokenBudget <= 0) loaded.tokenBudget = DEFAULT_SETTINGS.tokenBudget;
+
         // Ephemeral mode: leave no history behind from the previous run.
-        if (ephemeralPref === "true") {
+        if (loaded.ephemeralHistory) {
           try {
             await tauriApi.clearAllHistory();
           } catch (e) {
@@ -161,60 +152,6 @@ export const App: React.FC = () => {
           setActiveModel("minimax/minimax-m3.1-flash:free");
         }
 
-        const parsedOpacity = opacityPref ? parseFloat(opacityPref) : NaN;
-        const shouldProtect = protection !== null ? protection === "true" : true;
-        const presetValue =
-          preset === "quality" || preset === "speed"
-            ? (preset as AppSettings["compressionPreset"])
-            : "balanced";
-
-        const loaded: AppSettings = {
-          windowOpacity: !isNaN(parsedOpacity) ? parsedOpacity : DEFAULT_SETTINGS.windowOpacity,
-          vibrancy: vibrancy !== null ? vibrancy === "true" : DEFAULT_SETTINGS.vibrancy,
-          hideFromDock:
-            hideFromDock !== null ? hideFromDock === "true" : DEFAULT_SETTINGS.hideFromDock,
-          hideFromTaskbar:
-            hideTaskbarPref !== null
-              ? hideTaskbarPref === "true"
-              : DEFAULT_SETTINGS.hideFromTaskbar,
-          clickThrough:
-            clickThroughPref !== null
-              ? clickThroughPref === "true"
-              : DEFAULT_SETTINGS.clickThrough,
-          excludeScreenRecord: shouldProtect,
-          alwaysOnTop:
-            alwaysOnTop !== null ? alwaysOnTop === "true" : DEFAULT_SETTINGS.alwaysOnTop,
-          compressScreenshots:
-            compress !== null ? compress === "true" : DEFAULT_SETTINGS.compressScreenshots,
-          compressionPreset: presetValue,
-          hideWindowOnCapture:
-            hideOnCapture !== null
-              ? hideOnCapture === "true"
-              : DEFAULT_SETTINGS.hideWindowOnCapture,
-          keepImagesInHistory:
-            keepImagesPref !== null
-              ? keepImagesPref === "true"
-              : DEFAULT_SETTINGS.keepImagesInHistory,
-          ephemeralHistory:
-            ephemeralPref !== null
-              ? ephemeralPref === "true"
-              : DEFAULT_SETTINGS.ephemeralHistory,
-          localEndpoint:
-            localEndpointPref?.trim() || DEFAULT_SETTINGS.localEndpoint,
-          tokenBudget: (() => {
-            const parsed = tokenBudgetPref ? parseInt(tokenBudgetPref, 10) : NaN;
-            return Number.isFinite(parsed) && parsed > 0
-              ? parsed
-              : DEFAULT_SETTINGS.tokenBudget;
-          })(),
-          hotkeyToggle: hotkeyTogglePref || DEFAULT_SETTINGS.hotkeyToggle,
-          hotkeyRegion: hotkeyRegionPref || DEFAULT_SETTINGS.hotkeyRegion,
-          hotkeyFullscreen: hotkeyFullscreenPref || DEFAULT_SETTINGS.hotkeyFullscreen,
-          textMode:
-            textModePref === "image" || textModePref === "text"
-              ? textModePref
-              : "auto",
-        };
         setSettings(loaded);
 
         // Re-apply natively so backend and UI never drift apart.
@@ -311,14 +248,6 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleChangeOpacity = (val: number) => updateSettings({ windowOpacity: val });
-
-  // The effect above applies the material natively and reverts unsupported
-  // requests, so the handler only stores the preference.
-  const handleToggleVibrancy = (val: boolean) => {
-    updateSettings({ vibrancy: val });
-  };
-
   const handleToggleHideFromDock = async (val: boolean) => {
     updateSettings({ hideFromDock: val });
     const applied = await tauriApi.setHideFromDock(val);
@@ -412,7 +341,6 @@ export const App: React.FC = () => {
         activeProvider={activeProvider}
         activeModel={activeModel}
         settings={settings}
-        alwaysOnTop={settings.alwaysOnTop}
         onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onRequirePermission={() => {
@@ -433,8 +361,6 @@ export const App: React.FC = () => {
         activeModel={activeModel}
         onSelectModel={handleSelectModel}
         settings={settings}
-        onChangeOpacity={handleChangeOpacity}
-        onToggleVibrancy={handleToggleVibrancy}
         onToggleHideFromDock={handleToggleHideFromDock}
         onToggleHideFromTaskbar={handleToggleHideFromTaskbar}
         onToggleClickThrough={handleToggleClickThrough}

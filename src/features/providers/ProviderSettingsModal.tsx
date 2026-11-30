@@ -14,11 +14,11 @@ import {
   UsageSummary,
   estimateProfileTokens,
 } from "../../lib/types";
-import { tauriApi } from "../../lib/tauri";
+import { errorText, tauriApi } from "../../lib/tauri";
 import { checkForUpdate, UpdateInfo } from "../../lib/updater";
 import { formatHotkey, IS_WINDOWS } from "../../lib/hotkeys";
 import { BUILT_IN_ACTIONS } from "../../lib/quickActions";
-import { PROVIDERS } from "../../lib/providers";
+import { PROVIDERS, readCatalog, writeCatalog } from "../../lib/providers";
 import { costForTokens, formatUsd } from "../../lib/pricing";
 import {
   Key,
@@ -40,13 +40,6 @@ import {
   Zap,
 } from "lucide-react";
 
-/** Tauri rejects commands with plain strings, so `instanceof Error` alone hides the real cause. */
-function errorText(err: unknown, fallback: string): string {
-  if (typeof err === "string" && err.trim()) return err;
-  if (err instanceof Error && err.message) return err.message;
-  return fallback;
-}
-
 interface ProviderSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -54,8 +47,6 @@ interface ProviderSettingsModalProps {
   activeModel: string;
   onSelectModel: (provider: ProviderId, model: string) => void;
   settings: AppSettings;
-  onChangeOpacity: (val: number) => void;
-  onToggleVibrancy: (val: boolean) => void;
   onToggleHideFromDock: (val: boolean) => void;
   onToggleHideFromTaskbar: (val: boolean) => void;
   onToggleClickThrough: (val: boolean) => void;
@@ -70,6 +61,37 @@ interface ProviderSettingsModalProps {
   profiles: AssistantProfile[];
   onChangeProfiles: (profiles: AssistantProfile[]) => void;
 }
+
+const Toggle: React.FC<{
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}> = ({ checked, onChange }) => (
+  <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={(e) => onChange(e.target.checked)}
+      className="sr-only peer"
+    />
+    <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
+  </label>
+);
+
+type TabId = "providers" | "usage" | "appearance" | "hotkeys" | "actions" | "profiles" | "privacy";
+
+const TABS: Array<{
+  id: TabId;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "providers", label: "AI Providers & Models", Icon: Key },
+  { id: "usage", label: "Usage", Icon: BarChart3 },
+  { id: "appearance", label: "Transparency & Appearance", Icon: Sliders },
+  { id: "hotkeys", label: "Shortcuts", Icon: Keyboard },
+  { id: "actions", label: "Quick Actions", Icon: Zap },
+  { id: "profiles", label: "Profiles", Icon: BookOpen },
+  { id: "privacy", label: "Privacy", Icon: Shield },
+];
 
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta"]);
 
@@ -174,8 +196,6 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
   activeModel,
   onSelectModel,
   settings,
-  onChangeOpacity,
-  onToggleVibrancy,
   onToggleHideFromDock,
   onToggleHideFromTaskbar,
   onToggleClickThrough,
@@ -190,15 +210,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
   profiles,
   onChangeProfiles,
 }) => {
-  const [activeTab, setActiveTab] = useState<
-    | "providers"
-    | "usage"
-    | "appearance"
-    | "hotkeys"
-    | "actions"
-    | "profiles"
-    | "privacy"
-  >("providers");
+  const [activeTab, setActiveTab] = useState<TabId>("providers");
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>(activeProvider);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
@@ -268,22 +280,11 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
       await Promise.all(
         providers.map(async (provider) => {
           try {
-            const cached = await tauriApi.getPreference(`catalog:${provider}`);
-            let models: ModelInfo[] | null = null;
-            if (cached) {
-              try {
-                models = JSON.parse(cached) as ModelInfo[];
-              } catch {
-                models = null;
-              }
-            }
+            let models = await readCatalog(provider);
             if (!models) {
               if (!(await tauriApi.hasApiKey(provider))) return;
               models = await tauriApi.listModels(provider);
-              await tauriApi.setPreference(
-                `catalog:${provider}`,
-                JSON.stringify(models),
-              );
+              await writeCatalog(provider, models);
             }
             for (const model of models) {
               if (model.pricing) {
@@ -313,14 +314,10 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
         return;
       }
       // Prefer the cached catalog: reading it does not touch the Keychain.
-      const cached = await tauriApi.getPreference(`catalog:${provider}`);
+      const cached = await readCatalog(provider);
       if (cached) {
-        try {
-          setModels(JSON.parse(cached) as ModelInfo[]);
-          return;
-        } catch {
-          // Corrupt cache: fall through to a fresh fetch.
-        }
+        setModels(cached);
+        return;
       }
       await fetchModels(provider);
     } catch (err) {
@@ -341,7 +338,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
     try {
       const list = await tauriApi.listModels(provider);
       setModels(list);
-      await tauriApi.setPreference(`catalog:${provider}`, JSON.stringify(list));
+      await writeCatalog(provider, list);
       return true;
     } catch (err) {
       const text = errorText(err, "Failed to fetch models");
@@ -422,13 +419,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
       onChangeSettings(patch);
       setMessage({ type: "success", text: "Shortcuts updated" });
     } catch (e) {
-      const text =
-        typeof e === "string"
-          ? e
-          : e instanceof Error
-            ? e.message
-            : "Could not update the shortcuts";
-      setMessage({ type: "error", text });
+      setMessage({ type: "error", text: errorText(e, "Could not update the shortcuts") });
     }
   };
 
@@ -509,92 +500,22 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
 
         {/* Primary Settings Navigation */}
         <div className="flex border-b border-surface-border px-6 pt-2 gap-4 bg-surface-deep/80 text-xs overflow-x-auto">
-          <button
-            onClick={() => setActiveTab("providers")}
-            className={`pb-2 shrink-0 font-medium border-b-2 transition-all flex items-center gap-1.5 ${
-              activeTab === "providers"
-                ? "border-halo-accent text-slate-100"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Key className="w-3.5 h-3.5" />
-            <span>AI Providers &amp; Models</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("usage")}
-            className={`pb-2 shrink-0 font-medium border-b-2 transition-all flex items-center gap-1.5 ${
-              activeTab === "usage"
-                ? "border-halo-accent text-slate-100"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>Usage</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("appearance")}
-            className={`pb-2 shrink-0 font-medium border-b-2 transition-all flex items-center gap-1.5 ${
-              activeTab === "appearance"
-                ? "border-halo-accent text-slate-100"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5" />
-            <span>Transparency &amp; Appearance</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("hotkeys")}
-            className={`pb-2 shrink-0 font-medium border-b-2 transition-all flex items-center gap-1.5 ${
-              activeTab === "hotkeys"
-                ? "border-halo-accent text-slate-100"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Keyboard className="w-3.5 h-3.5" />
-            <span>Shortcuts</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("actions")}
-            className={`pb-2 shrink-0 font-medium border-b-2 transition-all flex items-center gap-1.5 ${
-              activeTab === "actions"
-                ? "border-halo-accent text-slate-100"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span>Quick Actions</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("profiles")}
-            className={`pb-2 shrink-0 font-medium border-b-2 transition-all flex items-center gap-1.5 ${
-              activeTab === "profiles"
-                ? "border-halo-accent text-slate-100"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Profiles</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("privacy")}
-            className={`pb-2 shrink-0 font-medium border-b-2 transition-all flex items-center gap-1.5 ${
-              activeTab === "privacy"
-                ? "border-halo-accent text-slate-100"
-                : "border-transparent text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            <MonitorOff className="w-3.5 h-3.5" />
-            <span>Screen Recording &amp; Privacy</span>
-          </button>
+          {TABS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={`pb-2 shrink-0 font-medium border-b-2 transition-all flex items-center gap-1.5 ${
+                activeTab === id
+                  ? "border-halo-accent text-slate-100"
+                  : "border-transparent text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
-        {/* Tab 1: AI Providers & Models */}
         {activeTab === "providers" && (
           <div className="flex-1 flex flex-col overflow-hidden">
             {/* Sub-tabs for Providers */}
@@ -1035,7 +956,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                 max="1.0"
                 step="0.01"
                 value={settings.windowOpacity}
-                onChange={(e) => onChangeOpacity(parseFloat(e.target.value))}
+                onChange={(e) => onChangeSettings({ windowOpacity: parseFloat(e.target.value) })}
                 className="w-full h-2 bg-[#0b0c10] rounded-lg appearance-none cursor-pointer accent-halo-accent"
               />
 
@@ -1057,15 +978,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                     window is highly transparent.
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                  <input
-                    type="checkbox"
-                    checked={settings.vibrancy}
-                    onChange={(e) => onToggleVibrancy(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                </label>
+                <Toggle checked={settings.vibrancy} onChange={(checked) => onChangeSettings({ vibrancy: checked })} />
               </div>
             </div>
           </div>
@@ -1248,7 +1161,6 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                       id: crypto.randomUUID(),
                       label: label.slice(0, 32),
                       prompt,
-                      custom: true,
                     },
                   ]);
                   setActionLabel("");
@@ -1573,17 +1485,10 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                 <span className="text-xs font-semibold text-slate-100">
                   Compress screenshots before sending
                 </span>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                  <input
-                    type="checkbox"
-                    checked={settings.compressScreenshots}
-                    onChange={(e) =>
-                      onChangeSettings({ compressScreenshots: e.target.checked })
-                    }
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                </label>
+                <Toggle
+                  checked={settings.compressScreenshots}
+                  onChange={(checked) => onChangeSettings({ compressScreenshots: checked })}
+                />
               </div>
 
               {settings.compressScreenshots && (
@@ -1620,17 +1525,10 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                     Ensures the overlay never ends up in its own screenshot.
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                  <input
-                    type="checkbox"
-                    checked={settings.hideWindowOnCapture}
-                    onChange={(e) =>
-                      onChangeSettings({ hideWindowOnCapture: e.target.checked })
-                    }
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                </label>
+                <Toggle
+                  checked={settings.hideWindowOnCapture}
+                  onChange={(checked) => onChangeSettings({ hideWindowOnCapture: checked })}
+                />
               </div>
             </div>
 
@@ -1702,15 +1600,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                     but keeps running. Use the menu bar / tray icon to control it.
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                  <input
-                    type="checkbox"
-                    checked={settings.hideFromDock}
-                    onChange={(e) => onToggleHideFromDock(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                </label>
+                <Toggle checked={settings.hideFromDock} onChange={(checked) => onToggleHideFromDock(checked)} />
               </div>
 
               {IS_WINDOWS && (
@@ -1724,15 +1614,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                       skip it entirely.
                     </p>
                   </div>
-                  <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                    <input
-                      type="checkbox"
-                      checked={settings.hideFromTaskbar}
-                      onChange={(e) => onToggleHideFromTaskbar(e.target.checked)}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                  </label>
+                  <Toggle checked={settings.hideFromTaskbar} onChange={(checked) => onToggleHideFromTaskbar(checked)} />
                 </div>
               )}
 
@@ -1746,15 +1628,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                     tray menu to toggle it back.
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                  <input
-                    type="checkbox"
-                    checked={settings.clickThrough}
-                    onChange={(e) => onToggleClickThrough(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                </label>
+                <Toggle checked={settings.clickThrough} onChange={(checked) => onToggleClickThrough(checked)} />
               </div>
 
               <div className="flex items-center justify-between border-t border-surface-border pt-3">
@@ -1779,15 +1653,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                   )}
                 </div>
 
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                  <input
-                    type="checkbox"
-                    checked={settings.excludeScreenRecord}
-                    onChange={(e) => onToggleScreenRecord(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                </label>
+                <Toggle checked={settings.excludeScreenRecord} onChange={(checked) => onToggleScreenRecord(checked)} />
               </div>
 
               {settings.excludeScreenRecord && (
@@ -1833,15 +1699,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                     Off stores text only — smaller database, same answers.
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                  <input
-                    type="checkbox"
-                    checked={settings.keepImagesInHistory}
-                    onChange={(e) => onChangeSettings({ keepImagesInHistory: e.target.checked })}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                </label>
+                <Toggle checked={settings.keepImagesInHistory} onChange={(checked) => onChangeSettings({ keepImagesInHistory: checked })} />
               </div>
 
               <div className="flex items-center justify-between border-t border-rose-900/40 pt-3">
@@ -1853,23 +1711,18 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                     Delete all chats when the app quits. Nothing is kept.
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                  <input
-                    type="checkbox"
-                    checked={settings.ephemeralHistory}
-                    onChange={(e) => {
-                      if (
-                        e.target.checked &&
-                        !confirm("Delete all chats on every quit from now on?")
-                      ) {
-                        return;
-                      }
-                      onChangeSettings({ ephemeralHistory: e.target.checked });
-                    }}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-surface-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-halo-accent"></div>
-                </label>
+                <Toggle
+                  checked={settings.ephemeralHistory}
+                  onChange={(checked) => {
+                    if (
+                      checked &&
+                      !confirm("Delete all chats on every quit from now on?")
+                    ) {
+                      return;
+                    }
+                    onChangeSettings({ ephemeralHistory: checked });
+                  }}
+                />
               </div>
 
               <div className="p-4 rounded-xl border border-surface-border bg-surface-subtle/30 space-y-4">

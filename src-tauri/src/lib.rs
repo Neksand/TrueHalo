@@ -180,32 +180,12 @@ pub fn run() {
             let db = DatabaseManager::new(db_path).expect("Failed to initialize TrueHalo database");
 
             // Restore persisted window preferences before moving the database.
-            let hide_from_dock = db
-                .get_preference("hide_from_dock")
-                .ok()
-                .flatten()
-                .map(|v| v == "true")
-                .unwrap_or(false);
-            let always_on_top = db
-                .get_preference("always_on_top")
-                .ok()
-                .flatten()
-                .map(|v| v == "true")
-                .unwrap_or(false);
+            let hide_from_dock = db.bool_pref("hide_from_dock", false);
+            let always_on_top = db.bool_pref("always_on_top", false);
             // Blur (vibrancy) is opt-in: true transparency is the default.
-            let vibrancy = db
-                .get_preference("vibrancy")
-                .ok()
-                .flatten()
-                .map(|v| v == "true")
-                .unwrap_or(false);
+            let vibrancy = db.bool_pref("vibrancy", false);
             // Screen-recording protection is on by default.
-            let exclude_recording = db
-                .get_preference("exclude_screen_recording")
-                .ok()
-                .flatten()
-                .map(|v| v == "true")
-                .unwrap_or(true);
+            let exclude_recording = db.bool_pref("exclude_screen_recording", true);
 
             restore_window_geometry(app.handle(), &db);
 
@@ -214,12 +194,7 @@ pub fn run() {
 
             // Taskbar stealth is applied after the move; read its pref now.
             #[cfg(windows)]
-            let hide_from_taskbar = db
-                .get_preference("hide_from_taskbar")
-                .ok()
-                .flatten()
-                .map(|v| v == "true")
-                .unwrap_or(true);
+            let hide_from_taskbar = db.bool_pref("hide_from_taskbar", true);
 
             app.manage(AppState::new(db));
 
@@ -267,18 +242,9 @@ pub fn run() {
             // Menu bar (tray) icon: essential when the app is hidden from the Dock.
             setup_tray(app.handle(), &active_hotkeys)?;
 
-            if vibrancy {
-                if let Some(window) = app.get_webview_window("main") {
-                    apply_vibrancy(&window);
-                }
-            } else if let Some(window) = app.get_webview_window("main") {
-                // Make sure no stale material survives a previous run.
-                #[cfg(target_os = "macos")]
-                let _ = window_vibrancy::clear_vibrancy(&window);
-                #[cfg(windows)]
-                let _ = window_vibrancy::clear_acrylic(&window);
-                #[cfg(not(any(target_os = "macos", windows)))]
-                let _ = &window;
+            // Apply (or clear stale) backdrop material before the first paint.
+            if let Some(window) = app.get_webview_window("main") {
+                window_commands::apply_backdrop(&window, vibrancy);
             }
 
             if hide_from_dock {
@@ -358,7 +324,6 @@ pub fn run() {
             storage_commands::set_preference,
             storage_commands::get_preference,
             // Window Management
-            window_commands::toggle_overlay,
             window_commands::quick_hide,
             window_commands::show_window,
             window_commands::set_always_on_top,
@@ -398,9 +363,7 @@ pub fn run() {
 fn clear_history_if_ephemeral(app: &tauri::AppHandle) {
     let ephemeral = app
         .try_state::<AppState>()
-        .and_then(|state| state.db.get_preference("ephemeral_history").ok())
-        .flatten()
-        .map(|v| v == "true")
+        .map(|state| state.db.bool_pref("ephemeral_history", false))
         .unwrap_or(false);
     if ephemeral {
         if let Some(state) = app.try_state::<AppState>() {
@@ -589,31 +552,6 @@ fn restore_window_geometry(app: &tauri::AppHandle, db: &DatabaseManager) {
             let _ = window.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
         } else {
             let _ = window.center();
-        }
-    }
-}
-
-/// Apply the native backdrop material behind the overlay.
-#[allow(unused_variables)]
-fn apply_vibrancy(window: &tauri::WebviewWindow) {
-    #[cfg(target_os = "macos")]
-    {
-        use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
-
-        if let Err(err) = apply_vibrancy(
-            window,
-            NSVisualEffectMaterial::HudWindow,
-            Some(NSVisualEffectState::Active),
-            Some(16.0),
-        ) {
-            tracing::warn!("Could not apply macOS vibrancy: {}", err);
-        }
-    }
-
-    #[cfg(windows)]
-    {
-        if let Err(err) = window_vibrancy::apply_acrylic(window, Some((18, 18, 18, 160))) {
-            tracing::warn!("Could not apply Windows acrylic: {}", err);
         }
     }
 }

@@ -5,7 +5,6 @@ import {
   ChatMessage,
   COMPRESSION_PRESETS,
   ContentPart,
-  ModelInfo,
   ModelPricing,
   PROFILE_CONTEXT_LIMIT,
   ProviderId,
@@ -14,7 +13,8 @@ import {
   TokenUsage,
 } from "../../lib/types";
 import { profileContextText } from "../../lib/profiles";
-import { tauriApi } from "../../lib/tauri";
+import { readCatalog } from "../../lib/providers";
+import { errorText, tauriApi } from "../../lib/tauri";
 import { formatHotkey } from "../../lib/hotkeys";
 import { BUILT_IN_ACTIONS } from "../../lib/quickActions";
 import { costForTokens, estimateRequestTokens, formatUsd, trimToBudget } from "../../lib/pricing";
@@ -50,7 +50,6 @@ interface ChatViewProps {
   activeProvider: ProviderId;
   activeModel: string;
   settings: AppSettings;
-  alwaysOnTop: boolean;
   onToggleAlwaysOnTop: (value: boolean) => void;
   onOpenSettings: () => void;
   onRequirePermission: () => void;
@@ -69,9 +68,15 @@ const formatBytes = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
+/** Replace base64 screenshots with a placeholder. */
+const replaceImages = (parts: ContentPart[], text: string): ContentPart[] =>
+  parts.map((part) =>
+    part.type === "image_base64" ? { type: "text" as const, text } : part,
+  );
+
 /**
- * Only keep base64 images on the newest message that carries any. Resending the
- * whole screenshot history on every turn burns huge amounts of tokens.
+ * Only keep the screenshot on the newest message that carries one. Resending
+ * the whole screenshot history on every turn burns huge amounts of tokens.
  */
 const stripOlderImages = (messages: ChatMessage[]): ChatMessage[] => {
   let lastImageIndex = -1;
@@ -81,30 +86,12 @@ const stripOlderImages = (messages: ChatMessage[]): ChatMessage[] => {
     }
   });
 
-  return messages.map((message, index) => {
-    if (index === lastImageIndex) return message;
-    if (!message.content.some((part) => part.type === "image_base64")) return message;
-    return {
-      ...message,
-      content: message.content.map((part) =>
-        part.type === "image_base64"
-          ? { type: "text" as const, text: "[previous screenshot removed to save tokens]" }
-          : part
-      ),
-    };
-  });
-};
-
-/**
- * Replace stored screenshots with a placeholder. Used when the user keeps
- * text history only: images are still sent with the request, just never saved.
- */
-const dropImages = (parts: ContentPart[]): ContentPart[] =>
-  parts.map((part) =>
-    part.type === "image_base64"
-      ? { type: "text" as const, text: "[screenshot not stored]" }
-      : part,
+  return messages.map((message, index) =>
+    index === lastImageIndex
+      ? message
+      : { ...message, content: replaceImages(message.content, "[previous screenshot removed to save tokens]") },
   );
+};
 
 /**
  * Live estimate of the next request size. Counts the typed prompt, the
@@ -171,7 +158,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   activeProvider,
   activeModel,
   settings,
-  alwaysOnTop,
   onToggleAlwaysOnTop,
   onOpenSettings,
   onRequirePermission,
@@ -275,8 +261,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const entries: Array<[string, ModelPricing]> = [];
       const vision: Record<string, boolean> = {};
       try {
-        const cached = await tauriApi.getPreference(`catalog:${activeProvider}`);
-        const models = cached ? (JSON.parse(cached) as ModelInfo[]) : [];
+        const models = (await readCatalog(activeProvider)) ?? [];
         for (const model of models) {
           const key = `${activeProvider}:${model.id}`;
           vision[key] = model.supports_vision;
@@ -306,7 +291,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
         const preset = COMPRESSION_PRESETS[settings.compressionPreset];
         const result = await tauriApi.captureScreen({
           interactive,
-          show_cursor: false,
           compress: settings.compressScreenshots,
           max_dimension: preset.maxDimension,
           quality: preset.quality,
@@ -347,13 +331,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           onRequirePermission();
         }
       } catch (err: unknown) {
-        const message =
-          typeof err === "string"
-            ? err
-            : err instanceof Error
-              ? err.message
-              : "Could not take a screenshot";
-        setErrorMessage(message);
+        setErrorMessage(errorText(err, "Could not take a screenshot"));
       } finally {
         setIsCapturing(false);
       }
@@ -421,7 +399,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [inputPrompt]);
 
   const handleTogglePin = () => {
-    onToggleAlwaysOnTop(!alwaysOnTop);
+    onToggleAlwaysOnTop(!settings.alwaysOnTop);
   };
 
   const sessionUsage = useMemo<TokenUsage>(() => {
@@ -533,9 +511,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       await tauriApi.renameSession(sessionId, title);
       await loadSessions(searchQuery);
     } catch (err) {
-      setErrorMessage(
-        typeof err === "string" ? err : "Could not rename the conversation",
-      );
+      setErrorMessage(errorText(err, "Could not rename the conversation"));
     }
   };
 
@@ -590,9 +566,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const path = await tauriApi.saveExport(filename, content);
       setToast({ text: "Export saved", detail: path });
     } catch (err) {
-      setErrorMessage(
-        typeof err === "string" ? err : "Could not export the conversation",
-      );
+      setErrorMessage(errorText(err, "Could not export the conversation"));
     }
   };
 
@@ -703,7 +677,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
         currentSessionId,
         "user",
         JSON.stringify(
-          settings.keepImagesInHistory ? contentParts : dropImages(contentParts),
+          settings.keepImagesInHistory
+            ? contentParts
+            : replaceImages(contentParts, "[screenshot not stored]"),
         ),
       );
     } catch (e) {
@@ -859,13 +835,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       activeStreamRef.current = null;
       setIsStreaming(false);
       setCurrentStreamId(null);
-      const errStr =
-        typeof err === "string"
-          ? err
-          : err instanceof Error
-            ? err.message
-            : "Failed to start streaming";
-      setErrorMessage(errStr);
+      setErrorMessage(errorText(err, "Failed to start streaming"));
     }
   };
 
@@ -1194,13 +1164,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <button
               onClick={handleTogglePin}
               className={`p-1.5 rounded-lg transition-colors ${
-                alwaysOnTop
+                settings.alwaysOnTop
                   ? "text-halo-accent bg-halo-accent/15"
                   : "text-slate-400 hover:text-slate-200 hover:bg-surface-subtle"
               }`}
-              title={alwaysOnTop ? "Always On Top (Enabled)" : "Pin on top"}
+              title={settings.alwaysOnTop ? "Always On Top (Enabled)" : "Pin on top"}
             >
-              {alwaysOnTop ? <Pin className="w-4 h-4 fill-current" /> : <PinOff className="w-4 h-4" />}
+              {settings.alwaysOnTop ? <Pin className="w-4 h-4 fill-current" /> : <PinOff className="w-4 h-4" />}
             </button>
 
             <button

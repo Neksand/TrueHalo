@@ -68,8 +68,7 @@ export function parseCustomActions(raw: string | null): QuickAction[] {
           typeof item.id === "string" &&
           typeof item.label === "string" &&
           typeof item.prompt === "string",
-      )
-      .map((item) => ({ ...item, custom: true }));
+      );
   } catch {
     return [];
   }

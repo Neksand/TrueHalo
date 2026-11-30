@@ -65,7 +65,6 @@ export type StreamEventPayload =
 /** Options sent to the Rust screen capture command. */
 export interface CaptureOptions {
   interactive: boolean;
-  show_cursor: boolean;
   compress: boolean;
   max_dimension: number;
   quality: number;
@@ -91,8 +90,6 @@ export type CaptureResponse =
 export interface ScreenCaptureStatus {
   granted: boolean;
   prompt_shown: boolean;
-  needs_user_action: boolean;
-  supported: boolean;
 }
 
 /** Compression preset for outgoing screenshots. */
@@ -109,7 +106,6 @@ export interface QuickAction {
   label: string;
   prompt: string;
   system?: string;
-  custom?: boolean;
 }
 
 export interface AppSettings {

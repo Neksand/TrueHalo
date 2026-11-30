@@ -9,10 +9,6 @@ pub struct ScreenCaptureStatus {
     pub granted: bool,
     /// The system prompt has already been shown during this app run.
     pub prompt_shown: bool,
-    /// True when the user has to grant access and/or restart the app.
-    pub needs_user_action: bool,
-    /// Platform supports the permission flow (TCC on macOS; always granted on Windows).
-    pub supported: bool,
 }
 
 fn current_status() -> ScreenCaptureStatus {
@@ -21,8 +17,6 @@ fn current_status() -> ScreenCaptureStatus {
     ScreenCaptureStatus {
         granted,
         prompt_shown,
-        needs_user_action: !granted,
-        supported: cfg!(any(target_os = "macos", windows)),
     }
 }
 

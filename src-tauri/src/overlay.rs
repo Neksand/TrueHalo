@@ -66,11 +66,19 @@ fn ns_application() -> *mut std::ffi::c_void {
 
 /// Show the overlay without stealing keyboard focus from the app underneath.
 ///
-/// `activateIgnoringOtherApps` + `makeKeyAndOrderFront` activated TrueHalo and
-/// pulled focus away from the window the user was working in. The overlay is
-/// meant to appear on top while the other app keeps focus; clicking the overlay
-/// still focuses it the normal way.
+/// `activate` is for explicit requests such as opening Settings from the tray,
+/// where taking keyboard focus is expected. The hotkey path passes `false` so
+/// the app underneath keeps focus; clicking the overlay still focuses it.
 pub fn show(app: &AppHandle) {
+    set_shown(app, false);
+}
+
+/// Show the overlay and activate TrueHalo.
+pub fn show_focused(app: &AppHandle) {
+    set_shown(app, true);
+}
+
+fn set_shown(app: &AppHandle, activate: bool) {
     OVERLAY_VISIBLE.store(true, Ordering::Relaxed);
 
     #[cfg(target_os = "macos")]
@@ -82,13 +90,24 @@ pub fn show(app: &AppHandle) {
                 // A hidden app must be unhidden first, otherwise the window
                 // cannot be ordered in at all.
                 crate::macos::send(ns_app, "unhide:", std::ptr::null_mut());
+                if activate {
+                    crate::macos::send(
+                        ns_app,
+                        "activateIgnoringOtherApps:",
+                        std::ptr::without_provenance_mut(1),
+                    );
+                }
             }
 
             if let Some(window) = app_handle.get_webview_window("main") {
                 if let Ok(ns_window) = window.ns_window() {
-                    // Order the window to the front without making TrueHalo the
-                    // active app: focus stays where the user left it.
-                    crate::macos::send(ns_window, "orderFrontRegardless", std::ptr::null_mut());
+                    // `orderFrontRegardless` keeps focus where the user left it.
+                    let selector = if activate {
+                        "makeKeyAndOrderFront:"
+                    } else {
+                        "orderFrontRegardless"
+                    };
+                    crate::macos::send(ns_window, selector, std::ptr::null_mut());
                 }
             }
         });
@@ -103,53 +122,11 @@ pub fn show(app: &AppHandle) {
         #[cfg(windows)]
         {
             if let Some(state) = app.try_state::<AppState>() {
-                let state_guard = state.db.get_preference("exclude_screen_recording");
-                let exclude = state_guard
-                    .ok()
-                    .flatten()
-                    .map(|v| v == "true")
-                    .unwrap_or(true);
-                if exclude {
+                if state.db.bool_pref("exclude_screen_recording", true) {
                     let _ = crate::commands::window_commands::apply_capture_exclusion(app, true);
                 }
             }
         }
-    }
-}
-
-/// Show the overlay and activate TrueHalo.
-///
-/// Used for explicit requests such as opening Settings from the tray, where
-/// taking keyboard focus is expected. The hotkey path keeps `show()`, which
-/// deliberately does not activate the app.
-pub fn show_focused(app: &AppHandle) {
-    OVERLAY_VISIBLE.store(true, Ordering::Relaxed);
-
-    #[cfg(target_os = "macos")]
-    {
-        let app_handle = app.clone();
-        on_main(app, move || unsafe {
-            let ns_app = ns_application();
-            if !ns_app.is_null() {
-                crate::macos::send(ns_app, "unhide:", std::ptr::null_mut());
-                crate::macos::send(
-                    ns_app,
-                    "activateIgnoringOtherApps:",
-                    std::ptr::without_provenance_mut(1),
-                );
-            }
-            if let Some(window) = app_handle.get_webview_window("main") {
-                if let Ok(ns_window) = window.ns_window() {
-                    crate::macos::send(ns_window, "makeKeyAndOrderFront:", std::ptr::null_mut());
-                }
-            }
-        });
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
     }
 }
 

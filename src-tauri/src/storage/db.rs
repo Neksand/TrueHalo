@@ -183,16 +183,7 @@ impl DatabaseManager {
         )?;
 
         let sessions = stmt
-            .query_map([], |row| {
-                Ok(SessionRecord {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    provider: row.get(2)?,
-                    model: row.get(3)?,
-                    created_at: row.get(4)?,
-                    updated_at: row.get(5)?,
-                })
-            })?
+            .query_map([], row_to_session)?
             .filter_map(|r| r.ok())
             .collect();
 
@@ -221,16 +212,7 @@ impl DatabaseManager {
         )?;
 
         let sessions = stmt
-            .query_map(params![pattern], |row| {
-                Ok(SessionRecord {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    provider: row.get(2)?,
-                    model: row.get(3)?,
-                    created_at: row.get(4)?,
-                    updated_at: row.get(5)?,
-                })
-            })?
+            .query_map(params![pattern], row_to_session)?
             .filter_map(|r| r.ok())
             .collect();
 
@@ -396,6 +378,15 @@ impl DatabaseManager {
         Ok(())
     }
 
+    /// Read a boolean preference, falling back when it is missing.
+    pub fn bool_pref(&self, key: &str, default: bool) -> bool {
+        self.get_preference(key)
+            .ok()
+            .flatten()
+            .map(|v| v == "true")
+            .unwrap_or(default)
+    }
+
     pub fn get_preference(&self, key: &str) -> Result<Option<String>> {
         let conn = self.lock();
         let mut stmt = conn.prepare("SELECT value FROM preferences WHERE key = ?1")?;
@@ -407,6 +398,17 @@ impl DatabaseManager {
             Ok(None)
         }
     }
+}
+
+fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
+    Ok(SessionRecord {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        provider: row.get(2)?,
+        model: row.get(3)?,
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
+    })
 }
 
 fn chrono_now() -> i64 {

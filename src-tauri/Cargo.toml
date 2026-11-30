@@ -27,7 +27,6 @@ eventsource-stream = "0.2"
 async-trait = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-thiserror = "2.0"
 anyhow = "1.0"
 base64 = "0.23"
 uuid = { version = "1.11", features = ["v4"] }
