@@ -114,6 +114,9 @@ fn set_shown(app: &AppHandle, activate: bool) {
     }
 
     #[cfg(not(target_os = "macos"))]
+    let _ = activate;
+
+    #[cfg(not(target_os = "macos"))]
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.set_focus();
