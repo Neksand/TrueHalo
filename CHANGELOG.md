@@ -4,6 +4,24 @@ All notable changes to TrueHalo are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Windows and Linux builds compile again: `KeychainError` is re-exported from the shared credential
+  store backend, fixing `cargo test` and release builds on both platforms.
+- The live token estimate now counts the selected profile, conversation history (with older
+  screenshots stripped) and the pending prompt/capture, matching what is actually sent.
+- Clearing chat history from Settings also resets the open conversation, and confirmation/error
+  feedback now appears in the Profiles and Privacy tabs and when history is cleared.
+
+### Security
+- Refreshed Rust dependencies (`serde_json` 1.0.157+, `url` 2.5.9+, `cookie` 0.18.3+, Tauri
+  2.13.1) and moved to rusqlite 0.43; `cargo audit` reports no vulnerabilities.
+- Refreshed npm dependencies within their semver ranges.
+
+### Changed
+- README: documented Node.js 22.13+, the AUR packaging location and Linux in the tech-stack table.
+
 ## [0.4.4] — 2026-11-19
 
 ### Changed

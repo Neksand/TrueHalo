@@ -1,6 +1,6 @@
 use crate::app_state::AppState;
 use crate::storage::db::{MessageRecord, SessionRecord};
-use tauri::{command, AppHandle, Manager, State};
+use tauri::{command, AppHandle, Emitter, Manager, State};
 
 #[command]
 pub fn list_sessions(state: State<'_, AppState>) -> Result<Vec<SessionRecord>, String> {
@@ -96,8 +96,10 @@ pub fn delete_session(state: State<'_, AppState>, session_id: String) -> Result<
 }
 
 #[command]
-pub fn clear_all_history(state: State<'_, AppState>) -> Result<(), String> {
-    state.db.clear_all_history().map_err(|e| e.to_string())
+pub fn clear_all_history(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.db.clear_all_history().map_err(|e| e.to_string())?;
+    let _ = app.emit("history:cleared", ());
+    Ok(())
 }
 
 /// Write an exported conversation to the user's Downloads folder.

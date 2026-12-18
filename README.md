@@ -199,9 +199,9 @@ the Desktop Portal for capture and Secret Service (with a locked-down file fallb
 Linux notes: capture goes through `xdg-desktop-portal` (present on GNOME/KDE out of the box; on
 minimal window managers install `xdg-desktop-portal` plus a backend). Global shortcuts need X11 or a
 compositor that forwards them; the tray icon and capture buttons always work. Screen-recording
-exclusion has no Linux equivalent, so that switch stays off. Arch users: a
-[`truehalo-bin`](https://aur.archlinux.org/packages/truehalo-bin) AUR package is in progress
-(`packaging/aur`); until it lands, use the `.deb` or AppImage from Releases.
+exclusion has no Linux equivalent, so that switch stays off. Arch users: AUR package files for
+[`truehalo-bin`](https://aur.archlinux.org/packages/truehalo-bin) live in `packaging/aur`; you can
+also use the `.deb` or AppImage from Releases.
 
 ## Install
 
@@ -301,7 +301,7 @@ flowchart LR
 ```
 
 Platform-specific code lives in small modules (`overlay`, `capture`, `auth`), so the UI and the
-streaming core are identical on both systems.
+streaming core are identical on all three platforms.
 
 ## Privacy & security
 
@@ -363,8 +363,8 @@ Next, in order of expected impact:
 | Shell | Tauri 2 |
 | Backend | Rust, Tokio, reqwest, rusqlite |
 | Frontend | React 18, TypeScript, Vite, Tailwind CSS |
-| Capture | macOS `screencapture` · Windows PowerShell + WinForms |
-| Credentials | macOS Keychain · Windows Credential Manager |
+| Capture | macOS `screencapture` · Windows PowerShell + WinForms · Linux `xdg-desktop-portal` |
+| Credentials | macOS Keychain · Windows Credential Manager · Linux Secret Service |
 | Window | AppKit on macOS · Win32 / DWM on Windows |
 
 ## Build from source
@@ -383,7 +383,7 @@ npm run sign:setup
 npm run app:install        # build, sign, install to /Applications and launch
 ```
 
-You need Xcode Command Line Tools (`xcode-select --install`), Node.js 18+ and Rust stable.
+You need Xcode Command Line Tools (`xcode-select --install`), Node.js 22.13+ and Rust stable.
 
 Windows (PowerShell; install the Rust MSVC toolchain and Visual Studio Build Tools first):
 

@@ -4,8 +4,7 @@
 //! Credentials are stored as generic credentials under the application service
 //! name, one entry per provider.
 
-pub use super::common::repair_credentials;
-use super::common::KeychainError;
+pub use super::common::{repair_credentials, KeychainError};
 use super::{account_for, SERVICE_NAME};
 use keyring::Entry;
 

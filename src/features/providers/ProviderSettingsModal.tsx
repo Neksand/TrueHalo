@@ -77,6 +77,26 @@ const Toggle: React.FC<{
   </label>
 );
 
+const Notice: React.FC<{
+  message: { text: string; type: "success" | "error" } | null;
+}> = ({ message }) =>
+  message ? (
+    <div
+      className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+        message.type === "success"
+          ? "bg-emerald-950/40 border-emerald-800/60 text-emerald-200"
+          : "bg-rose-950/40 border-rose-800/60 text-rose-200"
+      }`}
+    >
+      {message.type === "success" ? (
+        <CheckCircle2 className="w-4 h-4 shrink-0" />
+      ) : (
+        <AlertCircle className="w-4 h-4 shrink-0" />
+      )}
+      <span>{message.text}</span>
+    </div>
+  ) : null;
+
 type TabId = "providers" | "usage" | "appearance" | "hotkeys" | "actions" | "profiles" | "privacy";
 
 const TABS: Array<{
@@ -684,22 +704,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
               )}
 
               {/* Feedback messages */}
-              {message && (
-                <div
-                  className={`p-3 rounded-lg text-xs flex items-center gap-2 ${
-                    message.type === "success"
-                      ? "bg-emerald-950/40 border border-emerald-800/60 text-emerald-200"
-                      : "bg-rose-950/40 border border-rose-800/60 text-rose-200"
-                  }`}
-                >
-                  {message.type === "success" ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{message.text}</span>
-                </div>
-              )}
+              <Notice message={message} />
 
               {/* Model Selection section */}
               {hasKey && (
@@ -995,17 +1000,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
               </p>
             </div>
 
-            {message && (
-              <div
-                className={`p-3 rounded-lg border text-xs ${
-                  message.type === "success"
-                    ? "bg-emerald-950/30 border-emerald-800/40 text-emerald-200"
-                    : "bg-rose-950/30 border-rose-800/40 text-rose-200"
-                }`}
-              >
-                {message.text}
-              </div>
-            )}
+            <Notice message={message} />
 
             <div className="rounded-xl border border-surface-border bg-surface-subtle/30 divide-y divide-surface-border px-4">
               <HotkeyRow
@@ -1057,17 +1052,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
               </p>
             </div>
 
-            {message && (
-              <div
-                className={`p-3 rounded-lg border text-xs ${
-                  message.type === "success"
-                    ? "bg-emerald-950/30 border-emerald-800/40 text-emerald-200"
-                    : "bg-rose-950/30 border-rose-800/40 text-rose-200"
-                }`}
-              >
-                {message.text}
-              </div>
-            )}
+            <Notice message={message} />
 
             <div className="rounded-xl border border-surface-border bg-surface-subtle/30 divide-y divide-surface-border px-4">
               {BUILT_IN_ACTIONS.map((action) => (
@@ -1186,6 +1171,8 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                 stay on your device and only leave it inside your own requests.
               </p>
             </div>
+
+            <Notice message={message} />
 
             {profiles.length > 0 && (
               <div className="rounded-xl border border-surface-border bg-surface-subtle/30 divide-y divide-surface-border px-4">
@@ -1374,6 +1361,7 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
         {/* Tab 5: Privacy, Screen Recording & Capture */}
         {activeTab === "privacy" && (
           <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <Notice message={message} />
             {/* Screen Recording permission */}
             <div className="p-4 rounded-xl border border-surface-border bg-surface-subtle/40 space-y-3">
               <div className="flex items-start justify-between gap-4">
@@ -1756,8 +1744,15 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
               <button
                 onClick={async () => {
                   if (!confirm("Delete the entire local chat history?")) return;
-                  await tauriApi.clearAllHistory();
-                  setMessage({ type: "success", text: "Chat history deleted" });
+                  try {
+                    await tauriApi.clearAllHistory();
+                    setMessage({ type: "success", text: "Chat history deleted" });
+                  } catch (err) {
+                    setMessage({
+                      type: "error",
+                      text: errorText(err, "Could not delete the chat history"),
+                    });
+                  }
                 }}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-900/50 hover:bg-rose-800/60 border border-rose-700/50 text-rose-100 text-[11px] font-medium rounded-lg transition-colors"
               >

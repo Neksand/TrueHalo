@@ -94,18 +94,19 @@ const stripOlderImages = (messages: ChatMessage[]): ChatMessage[] => {
 };
 
 /**
- * Live estimate of the next request size. Counts the typed prompt, the
- * pending capture in its chosen format, and one turn of history as a proxy —
- * the exact trim happens at send time.
+ * Live estimate of the next request size. Mirrors what handleSendMessage
+ * sends: profile instructions, history with older images stripped, and the
+ * pending prompt/capture in its chosen format.
  */
 const PendingTokens: React.FC<{
   inputPrompt: string;
   attachedImage: { data: string; mediaType: string } | null;
   extractedText: string | null;
   sendAs: "image" | "text";
-  messageCount: number;
+  messages: ChatMessage[];
+  profileText: string;
   budget: number;
-}> = ({ inputPrompt, attachedImage, extractedText, sendAs, messageCount, budget }) => {
+}> = ({ inputPrompt, attachedImage, extractedText, sendAs, messages, profileText, budget }) => {
   const estimate = useMemo(() => {
     const parts: ContentPart[] = [];
     const text = [
@@ -122,17 +123,25 @@ const PendingTokens: React.FC<{
         data: attachedImage.data,
       });
     }
-    return estimateRequestTokens([{ content: parts }]);
-  }, [inputPrompt, attachedImage, extractedText, sendAs]);
+    const outgoing: Array<{ content: ContentPart[] }> = [];
+    if (profileText) {
+      outgoing.push({ content: [{ type: "text", text: profileText }] });
+    }
+    for (const message of stripOlderImages(messages)) {
+      outgoing.push({ content: message.content });
+    }
+    outgoing.push({ content: parts });
+    return estimateRequestTokens(outgoing);
+  }, [inputPrompt, attachedImage, extractedText, sendAs, messages, profileText]);
 
-  if (estimate === 0 && messageCount === 0) return null;
+  if (estimate === 0 && messages.length === 0) return null;
   const over = estimate > budget;
   return (
     <span
       className={`font-mono ${over ? "text-amber-300" : ""}`}
       title={
         over
-          ? "Over budget — older turns will be trimmed on send"
+          ? "Over budget — older turns are trimmed on send when possible"
           : "Estimated tokens for the next request"
       }
     >
@@ -170,6 +179,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) ?? null,
     [profiles, activeProfileId],
+  );
+  const activeProfileText = useMemo(
+    () => (activeProfile ? profileContextText(activeProfile) : ""),
+    [activeProfile],
   );
   const hotkeys = useMemo(
     () => ({
@@ -378,6 +391,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
       unlisteners.forEach((unlisten) => unlisten());
     };
   }, []);
+
+  // Settings → Privacy → Clear all history wipes SQLite; reset the open chat
+  // too so the screen does not keep showing deleted messages.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void tauriApi
+      .onHotkey("history:cleared", () => {
+        sessionLoadRef.current += 1;
+        if (currentStreamId) {
+          void tauriApi.cancelStream(currentStreamId).catch(() => {});
+        }
+        activeStreamRef.current = null;
+        setIsStreaming(false);
+        setCurrentStreamId(null);
+        setCurrentSessionId(crypto.randomUUID());
+        setMessages([]);
+        setErrorMessage(null);
+        setAttachedImage(null);
+        setExtractedText(null);
+        void tauriApi.listSessions().then(setSessions).catch(() => {});
+      })
+      .then((off) => {
+        if (disposed) off();
+        else unlisten = off;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [currentStreamId]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -793,7 +837,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       // first as the system message; file contents stay on device except for
       // this request to the selected provider. Old turns beyond the token
       // budget are dropped oldest-first.
-      const profileText = activeProfile ? profileContextText(activeProfile) : "";
+      const profileText = activeProfileText;
       const outgoing = [
         ...(profileText
           ? [
@@ -1581,7 +1625,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
               attachedImage={attachedImage}
               extractedText={extractedText}
               sendAs={sendAs}
-              messageCount={messages.length}
+              messages={messages}
+              profileText={activeProfileText}
               budget={settings.tokenBudget}
             />
             <span>{hotkeys.toggleCompact}: Toggle · {hotkeys.region}: Region · {hotkeys.fullscreen}: Fullscreen</span>

@@ -8,8 +8,7 @@
 //! `~/.local/share/truehalo/credentials/`. The file store is only consulted
 //! when the Secret Service itself is unusable — never as a second opinion.
 
-pub use super::common::repair_credentials;
-use super::common::KeychainError;
+pub use super::common::{repair_credentials, KeychainError};
 use super::{account_for, SERVICE_NAME};
 use keyring::Entry;
 use std::path::PathBuf;
