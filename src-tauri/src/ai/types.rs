@@ -41,6 +41,9 @@ pub struct ModelInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompletionRequest {
     pub stream_id: String,
+    /// Conversation id, used as the provider session header (OpenCode Go).
+    #[serde(default)]
+    pub session_id: Option<String>,
     pub provider: String,
     pub model: String,
     pub messages: Vec<ChatMessage>,

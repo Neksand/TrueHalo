@@ -146,7 +146,7 @@ window. TrueHalo is written in Rust and uses the WebView that your operating sys
 ### Chat that feels native
 - **Setup wizard** — first launch walks through provider → API key → model → test request.
 - **Streaming answers** — text appears as the model writes it; stop it any time with `Esc`.
-- **Four providers, one UI** — OpenRouter, Google Gemini, OpenAI and local servers, with a live model list.
+- **Five providers, one UI** — OpenRouter, Google Gemini, OpenAI, OpenCode Go and local servers, with a live model list.
 - **Assistant profiles** — instructions plus attached files sent with every request while a profile is selected.
 - **Vision models** — screenshots are sent as images to models such as Claude, Gemini and GPT-4o.
   Text-only models are blocked before the request with a clear message.
@@ -336,7 +336,7 @@ Logs on macOS: `~/Library/Logs/TrueHalo/truehalo.log`.
 Shipped:
 
 - [x] macOS and Windows builds
-- [x] Four providers with a live model catalog (OpenRouter, Gemini, OpenAI, local)
+- [x] Five providers with a live model catalog (OpenRouter, Gemini, OpenAI, OpenCode Go, local)
 - [x] Region / full-screen capture with local compression
 - [x] System credential storage and capture exclusion
 - [x] First-run setup wizard

@@ -106,6 +106,7 @@ pub fn get_provider(provider_id: &str, api_key: String) -> Result<Box<dyn AiProv
         "openrouter" => Ok(Box::new(OpenAiCompatProvider::openrouter(api_key))),
         "gemini" | "google" => Ok(Box::new(GeminiProvider::new(api_key))),
         "openai" => Ok(Box::new(OpenAiCompatProvider::openai(api_key))),
+        "opencode" | "opencode-go" => Ok(Box::new(OpenAiCompatProvider::opencode_go(api_key))),
         other => Err(anyhow!("Unsupported AI provider: {}", other)),
     }
 }
@@ -130,6 +131,9 @@ mod tests {
 
         let p3 = get_provider("openai", "test-key".into()).unwrap();
         assert_eq!(p3.provider_id(), "openai");
+
+        let p4 = get_provider("opencode", "test-key".into()).unwrap();
+        assert_eq!(p4.provider_id(), "opencode");
 
         assert!(get_provider("unknown_provider", "key".into()).is_err());
     }
@@ -217,6 +221,7 @@ mod tests {
 
         let req = CompletionRequest {
             stream_id: "req-123".into(),
+            session_id: None,
             provider: "openrouter".into(),
             model: "anthropic/claude-3.5-sonnet".into(),
             messages: vec![multimodal],

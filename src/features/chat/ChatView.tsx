@@ -871,6 +871,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       }
       await tauriApi.startStream({
         stream_id: streamId,
+        session_id: currentSessionId,
         provider: activeProvider,
         model: activeModel,
         messages: budgeted,

@@ -1,9 +1,10 @@
 //! OpenAI-compatible chat providers.
 //!
-//! OpenAI, OpenRouter and local servers (Ollama, LM Studio, llama.cpp) all speak
-//! the same `/models` + `/chat/completions` protocol. They differ only in the
-//! base URL, extra headers, read timeout and how their model catalog is shaped,
-//! so one client parameterized by [`CompatKind`] serves all three.
+//! OpenAI, OpenRouter, OpenCode Go and local servers (Ollama, LM Studio,
+//! llama.cpp) all speak the same `/models` + `/chat/completions` protocol.
+//! They differ only in the base URL, extra headers, read timeout and how their
+//! model catalog is shaped, so one client parameterized by [`CompatKind`]
+//! serves all of them.
 
 use super::provider::AiProvider;
 use super::types::{
@@ -23,6 +24,7 @@ use tokio::sync::{mpsc, oneshot};
 pub enum CompatKind {
     OpenAi,
     OpenRouter,
+    OpenCodeGo,
     Local,
 }
 
@@ -46,6 +48,16 @@ impl OpenAiCompatProvider {
         )
     }
 
+    /// OpenCode Go subscription endpoint (OpenAI-compatible, requires the
+    /// `x-opencode-session` header and an identifying user agent).
+    pub fn opencode_go(api_key: String) -> Self {
+        Self::new(
+            CompatKind::OpenCodeGo,
+            "https://opencode.ai/inference/go/openai/v1",
+            api_key,
+        )
+    }
+
     /// Local servers need an endpoint, not a key; an empty key is sent as-is.
     pub fn local(base_url: String, api_key: String) -> Self {
         Self::new(CompatKind::Local, &base_url, api_key)
@@ -59,6 +71,7 @@ impl OpenAiCompatProvider {
             base_url: base_url.trim().trim_end_matches('/').to_string(),
             api_key,
             client: reqwest::Client::builder()
+                .user_agent(concat!("TrueHalo/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(std::time::Duration::from_secs(15))
                 .read_timeout(std::time::Duration::from_secs(read_timeout))
                 .build()
@@ -70,6 +83,7 @@ impl OpenAiCompatProvider {
         match self.kind {
             CompatKind::OpenAi => "OpenAI",
             CompatKind::OpenRouter => "OpenRouter",
+            CompatKind::OpenCodeGo => "OpenCode Go",
             CompatKind::Local => "Local server",
         }
     }
@@ -82,7 +96,7 @@ impl OpenAiCompatProvider {
         format!("{}/chat/completions", self.base_url)
     }
 
-    fn headers(&self) -> Result<HeaderMap> {
+    fn headers(&self, session_id: Option<&str>) -> Result<HeaderMap> {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
@@ -109,6 +123,15 @@ impl OpenAiCompatProvider {
                 HeaderValue::from_static("https://truehalo.app"),
             );
             headers.insert("X-Title", HeaderValue::from_static("TrueHalo"));
+        }
+
+        if self.kind == CompatKind::OpenCodeGo {
+            if let Some(session) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                headers.insert(
+                    "x-opencode-session",
+                    HeaderValue::from_str(session).context("Invalid OpenCode session id")?,
+                );
+            }
         }
         Ok(headers)
     }
@@ -147,6 +170,37 @@ impl OpenAiCompatProvider {
             id: item.id,
             description: item.description,
             context_length: item.context_length,
+            supports_vision,
+            pricing,
+        }
+    }
+
+    fn model_from_opencode_go(item: CompatModelItem) -> ModelInfo {
+        let supports_vision = item
+            .modalities
+            .as_ref()
+            .and_then(|m| m.input.as_ref())
+            .map(|inputs| inputs.iter().any(|kind| kind.starts_with("image")))
+            .unwrap_or(false);
+        let pricing = item.cost.and_then(|cost| cost.text).and_then(|text| {
+            let per_token = |price: Option<CompatPrice>| {
+                price
+                    .and_then(|p| p.price)
+                    .map(|p| format!("{}", p / 1_000_000.0))
+            };
+            let prompt = per_token(text.input);
+            let completion = per_token(text.output);
+            if prompt.is_none() && completion.is_none() {
+                None
+            } else {
+                Some(ModelPricing { prompt, completion })
+            }
+        });
+        ModelInfo {
+            name: item.name.unwrap_or_else(|| item.id.clone()),
+            id: item.id,
+            description: item.description,
+            context_length: item.limit.and_then(|limit| limit.context),
             supports_vision,
             pricing,
         }
@@ -208,6 +262,9 @@ struct CompatModelItem {
     context_length: Option<u64>,
     architecture: Option<CompatArchitecture>,
     pricing: Option<CompatPricing>,
+    modalities: Option<CompatModalities>,
+    limit: Option<CompatLimit>,
+    cost: Option<CompatCost>,
 }
 
 #[derive(Deserialize)]
@@ -219,6 +276,32 @@ struct CompatArchitecture {
 struct CompatPricing {
     prompt: Option<String>,
     completion: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CompatModalities {
+    input: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct CompatLimit {
+    context: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CompatCost {
+    text: Option<CompatTextCost>,
+}
+
+#[derive(Deserialize)]
+struct CompatTextCost {
+    input: Option<CompatPrice>,
+    output: Option<CompatPrice>,
+}
+
+#[derive(Deserialize)]
+struct CompatPrice {
+    price: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -329,6 +412,7 @@ impl AiProvider for OpenAiCompatProvider {
         match self.kind {
             CompatKind::OpenAi => "openai",
             CompatKind::OpenRouter => "openrouter",
+            CompatKind::OpenCodeGo => "opencode",
             CompatKind::Local => "local",
         }
     }
@@ -337,7 +421,7 @@ impl AiProvider for OpenAiCompatProvider {
         let resp = self
             .client
             .get(self.models_url())
-            .headers(self.headers()?)
+            .headers(self.headers(None)?)
             .send()
             .await
             .with_context(|| format!("Failed to connect to {}", self.label()))?;
@@ -370,6 +454,12 @@ impl AiProvider for OpenAiCompatProvider {
                     .into_iter()
                     .filter_map(Self::model_from_openai)
                     .collect(),
+                CompatKind::OpenCodeGo => body
+                    .data
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(Self::model_from_opencode_go)
+                    .collect(),
                 _ => body
                     .data
                     .unwrap_or_default()
@@ -398,6 +488,12 @@ impl AiProvider for OpenAiCompatProvider {
         event_tx: mpsc::Sender<StreamEventPayload>,
         mut cancel_rx: oneshot::Receiver<()>,
     ) -> Result<()> {
+        // OpenCode Go wants a stable session id per conversation for routing
+        // and prompt caching; fall back to the per-request stream id.
+        let session_id = request
+            .session_id
+            .clone()
+            .unwrap_or_else(|| request.stream_id.clone());
         let payload = CompatChatPayload {
             model: request.model,
             messages: convert_messages(request.messages),
@@ -425,7 +521,7 @@ impl AiProvider for OpenAiCompatProvider {
             let resp = self
                 .client
                 .post(self.chat_url())
-                .headers(self.headers()?)
+                .headers(self.headers(Some(&session_id))?)
                 .json(&payload)
                 .send()
                 .await
@@ -536,5 +632,44 @@ impl AiProvider for OpenAiCompatProvider {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_opencode_go_model_catalog_entry() {
+        let item: CompatModelItem = serde_json::from_str(
+            r#"{
+                "id": "muse-ember-1.1",
+                "name": "Muse Ember 1.1",
+                "description": "Meta reasoning model",
+                "modalities": { "input": ["text", "image/png"], "output": ["text"] },
+                "limit": { "context": 1048576, "output": 270000 },
+                "cost": {
+                    "text": {
+                        "input": { "price": 0.07 },
+                        "output": { "price": 0.35 }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let model = OpenAiCompatProvider::model_from_opencode_go(item);
+        assert_eq!(model.id, "muse-ember-1.1");
+        assert_eq!(model.name, "Muse Ember 1.1");
+        assert_eq!(model.context_length, Some(1_048_576));
+        assert!(model.supports_vision);
+        let pricing = model.pricing.unwrap();
+        assert_eq!(pricing.prompt.as_deref(), Some("0.00000007"));
+        assert_eq!(pricing.completion.as_deref(), Some("0.00000035"));
+
+        let text_only: CompatModelItem =
+            serde_json::from_str(r#"{"id":"kimi-k3","modalities":{"input":["text"]}}"#).unwrap();
+        let model = OpenAiCompatProvider::model_from_opencode_go(text_only);
+        assert!(!model.supports_vision);
+        assert!(model.pricing.is_none());
     }
 }

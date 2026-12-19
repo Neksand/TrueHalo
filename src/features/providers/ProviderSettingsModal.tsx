@@ -290,7 +290,10 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
     if (!isOpen || activeTab !== "usage" || !usage) return;
     const providers = Array.from(new Set(usage.rows.map((row) => row.provider))).filter(
       (provider): provider is ProviderId =>
-        provider === "openrouter" || provider === "gemini" || provider === "openai",
+        provider === "openrouter" ||
+        provider === "gemini" ||
+        provider === "openai" ||
+        provider === "opencode",
     );
     if (providers.length === 0) return;
 

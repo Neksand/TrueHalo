@@ -1,6 +1,6 @@
 # TrueHalo Architecture Document
 
-TrueHalo is a fast, responsive AI companion and screen overlay for macOS, Windows and Linux. It integrates multiple LLM providers (OpenRouter, Google Gemini, OpenAI, local servers), system credential storage and on-demand screen capture. Platform-specific code is quarantined behind small modules, so the frontend and the streaming core are shared.
+TrueHalo is a fast, responsive AI companion and screen overlay for macOS, Windows and Linux. It integrates multiple LLM providers (OpenRouter, Google Gemini, OpenAI, OpenCode Go, local servers), system credential storage and on-demand screen capture. Platform-specific code is quarantined behind small modules, so the frontend and the streaming core are shared.
 
 ---
 

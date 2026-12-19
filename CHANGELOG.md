@@ -29,6 +29,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 ### Changed
 - README: documented Node.js 22.13+, the AUR packaging location and Linux in the tech-stack table.
 
+### Added
+- **OpenCode Go provider** — OpenCode Go subscription endpoint (`https://opencode.ai/inference/go/openai/v1`)
+  with `x-opencode-session` and an identifying user agent, live model catalog with vision/pricing
+  metadata, and Muse Ember 1.1 as the default model.
+
 ## [0.4.4] — 2026-11-19
 
 ### Changed

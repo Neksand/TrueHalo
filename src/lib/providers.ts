@@ -36,6 +36,13 @@ export const PROVIDERS: ProviderInfo[] = [
     blurb: "GPT-4o and the rest of the OpenAI family.",
   },
   {
+    id: "opencode",
+    name: "OpenCode Go",
+    defaultModel: "muse-ember-1.1",
+    keyUrl: "https://opencode.ai/console",
+    blurb: "OpenCode Go subscription models, including Muse Ember 1.1.",
+  },
+  {
     id: "local",
     name: "Local server",
     defaultModel: "",

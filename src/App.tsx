@@ -182,8 +182,15 @@ export const App: React.FC = () => {
       const hasOpenRouter = await tauriApi.hasApiKey("openrouter");
       const hasGemini = await tauriApi.hasApiKey("gemini");
       const hasOpenAI = await tauriApi.hasApiKey("openai");
+      const hasOpenCode = await tauriApi.hasApiKey("opencode");
 
-      if (!hasOpenRouter && !hasGemini && !hasOpenAI && storedProvider !== "local") {
+      if (
+        !hasOpenRouter &&
+        !hasGemini &&
+        !hasOpenAI &&
+        !hasOpenCode &&
+        storedProvider !== "local"
+      ) {
         setIsOnboardingOpen(true);
       }
     })();

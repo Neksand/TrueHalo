@@ -87,7 +87,7 @@ pub struct KeychainRepairResult {
 #[command]
 pub async fn repair_keychain_access() -> KeychainRepairResult {
     tokio::task::spawn_blocking(|| {
-        const PROVIDERS: [&str; 3] = ["openrouter", "gemini", "openai"];
+        const PROVIDERS: [&str; 4] = ["openrouter", "gemini", "openai", "opencode"];
 
         let results = keychain::repair_credentials(&PROVIDERS);
         let failed: Vec<String> = results

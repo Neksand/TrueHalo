@@ -1,4 +1,4 @@
-export type ProviderId = "openrouter" | "gemini" | "openai" | "local";
+export type ProviderId = "openrouter" | "gemini" | "openai" | "opencode" | "local";
 
 export interface ModelPricing {
   prompt?: string;
@@ -42,6 +42,8 @@ export interface ChatMessage {
 
 export interface CompletionRequest {
   stream_id: string;
+  /** Conversation id; OpenCode Go routes/caches by this session header. */
+  session_id?: string;
   provider: string;
   model: string;
   messages: {
