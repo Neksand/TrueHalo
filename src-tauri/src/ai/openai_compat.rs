@@ -380,11 +380,16 @@ impl AiProvider for OpenAiCompatProvider {
             return Ok(models);
         }
 
+        let status = resp.status();
         let err_text = resp.text().await.unwrap_or_default();
         if self.kind == CompatKind::Local {
             return self.local_models_fallback().await;
         }
-        Err(anyhow!("{} API error: {}", self.label(), err_text))
+        Err(anyhow!(super::format_provider_error(
+            self.label(),
+            Some(status.as_u16()),
+            &err_text
+        )))
     }
 
     async fn stream(
@@ -405,33 +410,61 @@ impl AiProvider for OpenAiCompatProvider {
             max_tokens: request.max_tokens,
         };
 
-        let resp = self
-            .client
-            .post(self.chat_url())
-            .headers(self.headers()?)
-            .json(&payload)
-            .send()
-            .await
-            .with_context(|| format!("Failed to connect to {}", self.label()))?;
+        let done_payload = || StreamEventPayload::Done {
+            prompt_tokens: None,
+            completion_tokens: None,
+            total_tokens: None,
+        };
 
-        if !resp.status().is_success() {
+        // Transient provider outages (503 from an upstream host behind
+        // OpenRouter, 502/504 gateways, 500) usually clear within seconds and
+        // fail before any token is streamed, so retry the initial request.
+        let mut attempts = 0;
+        let resp = loop {
+            attempts += 1;
+            let resp = self
+                .client
+                .post(self.chat_url())
+                .headers(self.headers()?)
+                .json(&payload)
+                .send()
+                .await
+                .with_context(|| format!("Failed to connect to {}", self.label()))?;
+
             let status = resp.status();
+            if status.is_success() {
+                break resp;
+            }
+            if matches!(status.as_u16(), 500 | 502 | 503 | 504) && attempts < 3 {
+                tracing::warn!(
+                    "{} returned {} — retrying ({}/3)",
+                    self.label(),
+                    status,
+                    attempts + 1
+                );
+                tokio::select! {
+                    _ = &mut cancel_rx => {
+                        let _ = event_tx.send(done_payload()).await;
+                        return Ok(());
+                    }
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(700 * attempts)) => {}
+                }
+                continue;
+            }
+
             let err_body = resp.text().await.unwrap_or_default();
-            let err_msg = format!("{} HTTP {}: {}", self.label(), status, err_body);
+            let err_msg =
+                super::format_provider_error(self.label(), Some(status.as_u16()), &err_body);
             let _ = event_tx
                 .send(StreamEventPayload::Error {
                     message: err_msg.clone(),
                 })
                 .await;
             return Err(anyhow!(err_msg));
-        }
+        };
 
         let mut stream = resp.bytes_stream().eventsource();
-        let done = StreamEventPayload::Done {
-            prompt_tokens: None,
-            completion_tokens: None,
-            total_tokens: None,
-        };
+        let done = done_payload();
 
         loop {
             tokio::select! {
@@ -449,6 +482,20 @@ impl AiProvider for OpenAiCompatProvider {
                             }
 
                             if let Ok(parsed) = serde_json::from_str::<Value>(&event.data) {
+                                // Some providers report mid-stream failures as an
+                                // SSE data event with HTTP 200, e.g. OpenRouter.
+                                if parsed.get("error").is_some() {
+                                    let message = super::format_provider_error(
+                                        self.label(),
+                                        None,
+                                        &event.data,
+                                    );
+                                    let _ = event_tx
+                                        .send(StreamEventPayload::Error { message })
+                                        .await;
+                                    return Ok(());
+                                }
+
                                 if let Some(content) = parsed["choices"][0]["delta"]["content"].as_str() {
                                     if !content.is_empty() {
                                         let _ = event_tx.send(StreamEventPayload::Delta {

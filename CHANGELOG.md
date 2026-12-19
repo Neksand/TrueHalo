@@ -14,6 +14,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Clearing chat history from Settings also resets the open conversation, and confirmation/error
   feedback now appears in the Profiles and Privacy tabs and when history is cleared.
 
+- Provider errors are now one readable line instead of raw JSON: OpenRouter upstream reasons and
+  provider names are surfaced (e.g. Nvidia `content safety screening is temporarily unavailable`)
+  with a status-specific hint, and mid-stream SSE error events are handled instead of ending with
+  an empty answer.
+- Transient provider outages (HTTP 500/502/503/504) are retried up to 3 times before showing an
+  error.
+
 ### Security
 - Refreshed Rust dependencies (`serde_json` 1.0.157+, `url` 2.5.9+, `cookie` 0.18.3+, Tauri
   2.13.1) and moved to rusqlite 0.43; `cargo audit` reports no vulnerabilities.

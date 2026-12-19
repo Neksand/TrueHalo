@@ -133,8 +133,13 @@ impl AiProvider for GeminiProvider {
             .context("Failed to connect to Google Gemini API")?;
 
         if !resp.status().is_success() {
+            let status = resp.status();
             let err_text = resp.text().await.unwrap_or_default();
-            return Err(anyhow!("Gemini API error: {}", err_text));
+            return Err(anyhow!(super::format_provider_error(
+                "Gemini",
+                Some(status.as_u16()),
+                &err_text
+            )));
         }
 
         let body: GeminiModelsResponse = resp
@@ -204,7 +209,7 @@ impl AiProvider for GeminiProvider {
         if !resp.status().is_success() {
             let status = resp.status();
             let err_body = resp.text().await.unwrap_or_default();
-            let err_msg = format!("Gemini HTTP {}: {}", status, err_body);
+            let err_msg = super::format_provider_error("Gemini", Some(status.as_u16()), &err_body);
             let _ = event_tx
                 .send(StreamEventPayload::Error {
                     message: err_msg.clone(),
@@ -230,6 +235,15 @@ impl AiProvider for GeminiProvider {
                     match event_opt {
                         Some(Ok(event)) => {
                             if let Ok(parsed) = serde_json::from_str::<Value>(&event.data) {
+                                if parsed.get("error").is_some() {
+                                    let message =
+                                        super::format_provider_error("Gemini", None, &event.data);
+                                    let _ = event_tx
+                                        .send(StreamEventPayload::Error { message })
+                                        .await;
+                                    return Ok(());
+                                }
+
                                 if let Some(candidates) = parsed.get("candidates").and_then(|c| c.as_array()) {
                                     if let Some(candidate) = candidates.first() {
                                         if let Some(parts) = candidate["content"]["parts"].as_array() {

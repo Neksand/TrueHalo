@@ -7,6 +7,99 @@ use anyhow::{anyhow, Result};
 use gemini::GeminiProvider;
 use openai_compat::OpenAiCompatProvider;
 use provider::AiProvider;
+use serde_json::Value;
+
+fn truncate_chars(value: &str, max: usize) -> String {
+    if value.chars().count() <= max {
+        value.to_string()
+    } else {
+        let mut out: String = value.chars().take(max).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// Turn a provider's HTTP/SSE error payload into one actionable line.
+///
+/// OpenRouter wraps upstream failures in `error.message` + `metadata.raw`, so
+/// the inner provider reason and provider name are surfaced instead of dumping
+/// raw JSON (and the user id it carries) into the error banner.
+pub(crate) fn format_provider_error(
+    provider: &str,
+    http_status: Option<u16>,
+    body: &str,
+) -> String {
+    let parsed = serde_json::from_str::<Value>(body).ok();
+    let err = parsed.as_ref().and_then(|v| v.get("error"));
+    let message = |v: &Value| {
+        v.get("message")
+            .and_then(|m| m.as_str())
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_string)
+    };
+
+    let mut detail = err.and_then(message);
+    let mut upstream_provider: Option<String> = None;
+    if let Some(meta) = err.and_then(|e| e.get("metadata")) {
+        upstream_provider = meta
+            .get("provider_name")
+            .and_then(|p| p.as_str())
+            .map(str::to_string);
+        if let Some(raw) = meta.get("raw").and_then(|r| r.as_str()) {
+            if let Ok(raw_json) = serde_json::from_str::<Value>(raw) {
+                if let Some(inner) = raw_json.get("error").and_then(message) {
+                    let generic = detail
+                        .as_deref()
+                        .map(|d| d.eq_ignore_ascii_case("Provider returned error"))
+                        .unwrap_or(true);
+                    if generic {
+                        detail = Some(inner);
+                    } else if detail.as_deref() != Some(inner.as_str()) {
+                        detail = Some(format!("{} — {}", detail.unwrap_or_default(), inner));
+                    }
+                }
+            }
+        }
+    }
+
+    let detail = detail.unwrap_or_else(|| {
+        let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            "request failed without a response body".to_string()
+        } else {
+            truncate_chars(&text, 300)
+        }
+    });
+    let status = http_status.or_else(|| {
+        err.and_then(|e| e.get("code"))
+            .and_then(|c| c.as_u64())
+            .map(|c| c as u16)
+    });
+    let who = match upstream_provider.as_deref() {
+        Some(p) if !p.eq_ignore_ascii_case(provider) => format!("{provider} ({p})"),
+        _ => provider.to_string(),
+    };
+    let hint = match status {
+        Some(401) | Some(403) => " Check your API key in Settings.",
+        Some(404) => " The selected model may be unavailable — pick another model in Settings.",
+        Some(429) => " Rate limit reached — wait a moment or pick another model.",
+        Some(500..=599) => {
+            " The provider is temporarily unavailable — try again or pick another model."
+        }
+        _ => "",
+    };
+
+    let mut line = match status {
+        Some(code) => format!("{who} HTTP {code}: {detail}"),
+        None => format!("{who}: {detail}"),
+    };
+    if !matches!(line.chars().last(), Some('.') | Some('!') | Some('?')) {
+        line.push('.');
+    }
+    line.push_str(hint);
+    line
+}
 
 pub fn get_provider(provider_id: &str, api_key: String) -> Result<Box<dyn AiProvider>> {
     match provider_id.to_lowercase().as_str() {
@@ -58,6 +151,31 @@ mod tests {
         let done_serialized = serde_json::to_string(&done).unwrap();
         assert!(done_serialized.contains(r#""type":"done""#));
         assert!(done_serialized.contains(r#""total_tokens":35"#));
+    }
+
+    #[test]
+    fn test_formats_openrouter_upstream_error() {
+        let body = r#"{"error":{"message":"Provider returned error","code":503,"metadata":{"raw":"{\"error\":{\"message\":\"content safety screening is temporarily unavailable\"}}","provider_name":"Nvidia","is_byok":false}},"user_id":"user_secret"}"#;
+        let message = format_provider_error("OpenRouter", Some(503), body);
+        assert!(message.contains("OpenRouter (Nvidia) HTTP 503"));
+        assert!(message.contains("content safety screening is temporarily unavailable"));
+        assert!(message.contains("try again or pick another model"));
+        assert!(!message.contains("user_secret"));
+        assert!(!message.contains("Provider returned error"));
+    }
+
+    #[test]
+    fn test_formats_plain_and_non_json_errors() {
+        let body =
+            r#"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}"#;
+        assert_eq!(
+            format_provider_error("OpenAI", Some(401), body),
+            "OpenAI HTTP 401: Incorrect API key provided. Check your API key in Settings."
+        );
+
+        let message = format_provider_error("Gemini", Some(502), "<html>Bad Gateway</html>");
+        assert!(message.starts_with("Gemini HTTP 502: <html>Bad Gateway</html>."));
+        assert!(message.contains("temporarily unavailable"));
     }
 
     #[test]
