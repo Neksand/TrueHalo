@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TrueHalo — 9 MB Native AI Screen Overlay for macOS, Windows &amp; Linux</title>
+    <meta
+      name="description"
+      content="A native, privacy-first AI screen overlay built with Rust and Tauri 2. Press a hotkey, capture a region or OCR text on-device, and get streaming answers from OpenAI, Gemini, OpenRouter, OpenCode Go, or local Ollama. Zero telemetry."
+    />
+    <meta
+      name="keywords"
+      content="AI screen overlay, Tauri 2, Rust desktop app, local OCR, Ollama overlay, OpenRouter desktop, OpenAI screen capture, Gemini screenshot assistant, privacy-first AI, Electron alternative"
+    />
+    <link rel="canonical" href="https://neksand.github.io/TrueHalo/" />
+    <link rel="icon" type="image/png" href="./assets/logo.png" />
+
+    <!-- OpenGraph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://neksand.github.io/TrueHalo/" />
+    <meta property="og:title" content="TrueHalo — 9 MB Native AI Screen Overlay" />
+    <meta
+      property="og:description"
+      content="Press a hotkey, grab a region or on-device OCR text, and ask OpenAI, Gemini, OpenRouter, OpenCode Go, or local Ollama. Rust + Tauri 2, zero telemetry."
+    />
+    <meta property="og:image" content="https://neksand.github.io/TrueHalo/assets/social-preview.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="TrueHalo — 9 MB Native AI Screen Overlay" />
+    <meta
+      name="twitter:description"
+      content="Native AI screen overlay for macOS, Windows &amp; Linux. Local OCR, BYO keys or Ollama, zero telemetry."
+    />
+    <meta name="twitter:image" content="https://neksand.github.io/TrueHalo/assets/social-preview.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "TrueHalo",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "macOS 13+, Windows 10/11, Linux x64",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "description": "A native, privacy-first AI screen overlay built with Rust and Tauri 2. Capture a screen region or run on-device OCR and get fast streaming answers with zero telemetry.",
+        "url": "https://neksand.github.io/TrueHalo/",
+        "downloadUrl": "https://github.com/Neksand/TrueHalo/releases/latest",
+        "softwareVersion": "0.4.4",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "codeRepository": "https://github.com/Neksand/TrueHalo"
+      }
+    </script>
+
+    <style>
+      :root {
+        --bg: #0d0e12;
+        --card: #15171e;
+        --subtle: #1c1f2a;
+        --border: #282c37;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --dim: #64748b;
+        --accent: #ff6b4a;
+        --glow: #ffaa77;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        background-color: var(--bg);
+        background-image:
+          radial-gradient(60% 45% at 80% -5%, rgba(255, 107, 74, 0.16), transparent 65%),
+          radial-gradient(50% 40% at 10% 35%, rgba(255, 170, 119, 0.08), transparent 70%);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .wrap {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+
+      /* Nav */
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        backdrop-filter: blur(14px);
+        background: rgba(13, 14, 18, 0.78);
+        border-bottom: 1px solid rgba(40, 44, 55, 0.8);
+      }
+
+      .nav {
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+      }
+
+      .brand img {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 170, 119, 0.5);
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .nav-links a:hover {
+        color: var(--text);
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 10px 18px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        border: 1px solid transparent;
+        transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+        cursor: pointer;
+      }
+
+      .btn:hover {
+        transform: translateY(-1px);
+      }
+
+      .btn-primary {
+        background: linear-gradient(135deg, var(--accent), #e85537);
+        color: #fff;
+        box-shadow: 0 8px 26px -8px rgba(255, 107, 74, 0.65);
+      }
+
+      .btn-secondary {
+        background: var(--subtle);
+        border-color: var(--border);
+        color: var(--text);
+      }
+
+      .btn-secondary:hover {
+        border-color: rgba(255, 170, 119, 0.45);
+      }
+
+      /* Hero */
+      .hero {
+        padding: 68px 0 48px;
+        text-align: center;
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 14px;
+        border-radius: 999px;
+        background: rgba(255, 107, 74, 0.12);
+        border: 1px solid rgba(255, 107, 74, 0.35);
+        color: var(--glow);
+        font-size: 12px;
+        font-weight: 600;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        margin-bottom: 20px;
+      }
+
+      h1 {
+        margin: 0 auto 16px;
+        max-width: 780px;
+        font-size: clamp(34px, 6vw, 56px);
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+      }
+
+      .gradient-text {
+        background: linear-gradient(90deg, var(--glow), var(--accent));
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      .lead {
+        max-width: 650px;
+        margin: 0 auto 28px;
+        font-size: 17px;
+        color: var(--muted);
+      }
+
+      .cta-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+
+      .cta-meta {
+        font-size: 12px;
+        color: var(--dim);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
+      .demo-frame {
+        margin: 42px auto 0;
+        max-width: 900px;
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid rgba(255, 170, 119, 0.25);
+        background: #0a0b0f;
+        box-shadow: 0 28px 80px -24px rgba(0, 0, 0, 0.9), 0 0 40px -12px rgba(255, 107, 74, 0.22);
+      }
+
+      .demo-frame video,
+      .demo-frame img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      /* Stats strip */
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 14px;
+        margin: 48px 0;
+      }
+
+      .stat {
+        padding: 18px;
+        border-radius: 14px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        text-align: center;
+      }
+
+      .stat-val {
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--glow);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
+      .stat-lbl {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+
+      /* Sections */
+      section {
+        padding: 46px 0;
+      }
+
+      h2 {
+        font-size: clamp(24px, 3.6vw, 32px);
+        letter-spacing: -0.02em;
+        margin: 0 0 10px;
+      }
+
+      .section-sub {
+        color: var(--muted);
+        margin: 0 0 28px;
+        max-width: 680px;
+        font-size: 15px;
+      }
+
+      .size-chart {
+        width: 100%;
+        max-width: 860px;
+        display: block;
+        margin: 0 auto;
+        border-radius: 16px;
+      }
+
+      /* Feature grid */
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+      }
+
+      .card {
+        padding: 20px;
+        border-radius: 14px;
+        background: var(--card);
+        border: 1px solid var(--border);
+      }
+
+      .card h3 {
+        margin: 0 0 6px;
+        font-size: 15px;
+        color: var(--text);
+      }
+
+      .card p {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--muted);
+      }
+
+      /* Screenshots */
+      .shots {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 16px;
+      }
+
+      .shot {
+        border-radius: 12px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        background: var(--card);
+      }
+
+      .shot img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      .shot figcaption {
+        padding: 10px 14px;
+        font-size: 12px;
+        color: var(--muted);
+        border-top: 1px solid var(--border);
+      }
+
+      /* Download table */
+      .dl-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+      }
+
+      .dl-card {
+        padding: 22px;
+        border-radius: 14px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .dl-card h3 {
+        margin: 0;
+        font-size: 16px;
+      }
+
+      .dl-card .meta {
+        font-size: 12px;
+        color: var(--dim);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
+      .dl-card .btn {
+        margin-top: auto;
+        font-size: 13px;
+      }
+
+      /* Hotkeys table */
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        overflow: hidden;
+        font-size: 13.5px;
+      }
+
+      th,
+      td {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+      }
+
+      th {
+        background: var(--subtle);
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      tr:last-child td {
+        border-bottom: none;
+      }
+
+      kbd {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        padding: 3px 7px;
+        border-radius: 6px;
+        background: #0b0c10;
+        border: 1px solid var(--border);
+        color: var(--glow);
+      }
+
+      /* FAQ */
+      details {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px 18px;
+        margin-bottom: 10px;
+      }
+
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        font-size: 14px;
+      }
+
+      details p {
+        margin: 10px 0 0;
+        color: var(--muted);
+        font-size: 13.5px;
+      }
+
+      .ethics {
+        padding: 16px 20px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 170, 119, 0.25);
+        background: rgba(255, 107, 74, 0.06);
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 24px;
+      }
+
+      .ethics strong {
+        color: var(--text);
+      }
+
+      footer {
+        margin-top: 56px;
+        padding: 28px 0 42px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 13px;
+        color: var(--dim);
+      }
+
+      footer a:hover {
+        color: var(--text);
+      }
+
+      @media (max-width: 820px) {
+        .stats {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .grid,
+        .dl-grid,
+        .shots {
+          grid-template-columns: 1fr;
+        }
+        .nav-links {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap nav">
+        <a class="brand" href="#">
+          <img src="./assets/logo.png" alt="TrueHalo logo" />
+          <span>TrueHalo</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#download">Download</a>
+          <a href="#privacy">Privacy</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <a class="btn btn-secondary" href="https://github.com/Neksand/TrueHalo" style="padding: 8px 14px; font-size: 13px;">
+          Star on GitHub
+        </a>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <div class="eyebrow">RUST + TAURI 2 · GPL-3.0 · ZERO TELEMETRY</div>
+        <h1>
+          A <span class="gradient-text">9 MB Native AI</span><br />
+          Screen Overlay
+        </h1>
+        <p class="lead">
+          Press a hotkey, grab a region or run on-device OCR, and get fast streaming answers in a
+          translucent floating window — in any app, on macOS, Windows, and Linux.
+        </p>
+        <div class="cta-row">
+          <a id="primary-dl" class="btn btn-primary" href="https://github.com/Neksand/TrueHalo/releases/latest">
+            Download Latest Release
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/Neksand/TrueHalo">
+            View Source on GitHub
+          </a>
+        </div>
+        <div id="release-meta" class="cta-meta">
+          v0.4.4 · macOS arm64 · Windows x64 · Linux x64 (.deb / AppImage / AUR)
+        </div>
+
+        <div class="demo-frame">
+          <video controls autoplay muted loop playsinline poster="./assets/launch-preview.gif">
+            <source src="./assets/truehalo-launch.mp4" type="video/mp4" />
+            <img src="./assets/launch-preview.gif" alt="TrueHalo reading a code region and answering in the overlay" />
+          </video>
+        </div>
+      </section>
+
+      <div class="stats" aria-label="Key metrics">
+        <div class="stat">
+          <div class="stat-val">3.8 MB</div>
+          <div class="stat-lbl">Windows installer</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val">8.6 MB</div>
+          <div class="stat-lbl">macOS DMG</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val">0</div>
+          <div class="stat-lbl">Telemetry / accounts</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val">5</div>
+          <div class="stat-lbl">AI providers + Ollama</div>
+        </div>
+      </div>
+
+      <section id="size">
+        <h2>Why TrueHalo is tiny</h2>
+        <p class="section-sub">
+          Most AI overlays ship an entire Chromium browser via Electron (200+ MB download, 300–500 MB
+          installed). TrueHalo is written in Rust and uses your operating system's native WebView.
+        </p>
+        <img class="size-chart" src="./assets/size-comparison.svg" alt="Download size comparison: Electron 200+ MB vs TrueHalo 3.8–8.6 MB" />
+      </section>
+
+      <section id="features">
+        <h2>Built for documents, code, and translations</h2>
+        <p class="section-sub">
+          Everything happens on demand: one hotkey, one screenshot (or OCR text), one fast answer.
+        </p>
+        <div class="grid">
+          <div class="card">
+            <h3>5 providers, one UI</h3>
+            <p>OpenRouter, Google Gemini, OpenAI, OpenCode Go, and local servers like Ollama or LM Studio with live model catalogs.</p>
+          </div>
+          <div class="card">
+            <h3>On-device OCR text mode</h3>
+            <p>macOS Vision, Windows OCR, and Linux Tesseract extract text locally. Edit before sending or toggle Image vs Text per capture.</p>
+          </div>
+          <div class="card">
+            <h3>Assistant Profiles &amp; Quick Actions</h3>
+            <p>Attach <code>.txt</code>/<code>.md</code> reference files and system instructions per profile, or run one-click prompts on any capture.</p>
+          </div>
+          <div class="card">
+            <h3>Token budget &amp; cost dashboard</h3>
+            <p>Live token estimate under the input box, oldest-first trimming, per-message pricing, and a 7-day Usage chart.</p>
+          </div>
+          <div class="card">
+            <h3>Paste, drag &amp; drop, capture</h3>
+            <p>Grab a region, the full screen, paste screenshots with Ctrl/Cmd+V, or drop images directly onto the overlay.</p>
+          </div>
+          <div class="card">
+            <h3>Real transparency &amp; stealth</h3>
+            <p>5–100% alpha slider, opt-in frosted glass, click-through mode, tray/menu-bar mode, and screen-recording exclusion.</p>
+          </div>
+        </div>
+
+        <div class="ethics">
+          <strong>Not a cheating tool.</strong> TrueHalo is designed for reading docs, debugging code,
+          and translating text. It must not be used in exams, interviews, hiring screens, or any
+          proctored assessment.
+        </div>
+      </section>
+
+      <section id="screenshots">
+        <h2>Inside TrueHalo</h2>
+        <p class="section-sub">Native dark obsidian UI with real window transparency and keyboard-first workflows.</p>
+        <div class="shots">
+          <figure class="shot" style="margin: 0;">
+            <img src="./assets/screenshots/main.png" alt="TrueHalo main chat overlay" />
+            <figcaption>Floating chat overlay with Markdown rendering and code copy</figcaption>
+          </figure>
+          <figure class="shot" style="margin: 0;">
+            <img src="./assets/screenshots/settings-providers.png" alt="TrueHalo AI providers settings" />
+            <figcaption>Bring your own API key or connect a local Ollama server</figcaption>
+          </figure>
+          <figure class="shot" style="margin: 0;">
+            <img src="./assets/screenshots/settings-transparency.png" alt="TrueHalo transparency settings" />
+            <figcaption>Real alpha slider and optional native vibrancy / acrylic</figcaption>
+          </figure>
+          <figure class="shot" style="margin: 0;">
+            <img src="./assets/screenshots/settings-privacy.png" alt="TrueHalo privacy and capture settings" />
+            <figcaption>Local compression, OCR defaults, ephemeral mode, and capture exclusion</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="download">
+        <h2>Download TrueHalo</h2>
+        <p class="section-sub">Free, open-source GPL-3.0 binaries built in GitHub Actions with SHA-256 checksums.</p>
+        <div class="dl-grid">
+          <div class="dl-card">
+            <h3>macOS (Apple Silicon)</h3>
+            <div class="meta">macOS 13+ · arm64 · ~8.6 MB</div>
+            <p style="margin: 0; font-size: 13px; color: var(--muted);">Native AppKit vibrancy, Keychain credentials, Vision OCR.</p>
+            <a id="dl-mac" class="btn btn-primary" href="https://github.com/Neksand/TrueHalo/releases/latest">Download .dmg</a>
+          </div>
+          <div class="dl-card">
+            <h3>Windows (x64)</h3>
+            <div class="meta">Win 10 2004+ / 11 · ~3.8 MB</div>
+            <p style="margin: 0; font-size: 13px; color: var(--muted);">DWM acrylic, Credential Manager, DPI-aware capture, Windows OCR.</p>
+            <a id="dl-win" class="btn btn-primary" href="https://github.com/Neksand/TrueHalo/releases/latest">Download .exe</a>
+          </div>
+          <div class="dl-card">
+            <h3>Linux (x64)</h3>
+            <div class="meta">Ubuntu 22.04+ / Debian 12+ / Arch</div>
+            <p style="margin: 0; font-size: 13px; color: var(--muted);">xdg-desktop-portal capture, Secret Service keys, Tesseract OCR.</p>
+            <a id="dl-linux" class="btn btn-secondary" href="https://github.com/Neksand/TrueHalo/releases/latest">.deb / AppImage / AUR</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="privacy">
+        <h2>Privacy by architecture</h2>
+        <p class="section-sub">
+          API keys stay in macOS Keychain, Windows Credential Manager, or Linux Secret Service — never
+          in SQLite, config files, or the React WebView. Screenshots are compressed in memory, temporary
+          files are deleted immediately, and zero analytics ever leave your machine.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>macOS</th>
+              <th>Windows / Linux</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Show / hide overlay</td>
+              <td><kbd>⌥ Space</kbd></td>
+              <td><kbd>Alt+Space</kbd></td>
+            </tr>
+            <tr>
+              <td>Capture region</td>
+              <td><kbd>⌥ ⇧ 2</kbd></td>
+              <td><kbd>Alt+Shift+2</kbd></td>
+            </tr>
+            <tr>
+              <td>Capture full screen</td>
+              <td><kbd>⌥ ⇧ 3</kbd></td>
+              <td><kbd>Alt+Shift+3</kbd></td>
+            </tr>
+            <tr>
+              <td>Stop stream / hide</td>
+              <td><kbd>Esc</kbd></td>
+              <td><kbd>Esc</kbd></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <details>
+          <summary>Why do macOS or Windows warn about an unidentified developer?</summary>
+          <p>TrueHalo is currently signed with a local certificate instead of a paid Apple Developer ID or Authenticode certificate. On macOS, use Privacy &amp; Security → Open Anyway (or <code>xattr -dr com.apple.quarantine /Applications/TrueHalo.app</code>). On Windows, click More info → Run anyway.</p>
+        </details>
+        <details>
+          <summary>Can I run TrueHalo completely offline with local models?</summary>
+          <p>Yes. Select the Local server provider and point it at Ollama (<code>http://localhost:11434/v1</code>), LM Studio, or llama.cpp. No API key is needed and OCR stays on-device.</p>
+        </details>
+        <details>
+          <summary>Does TrueHalo record my screen in the background?</summary>
+          <p>No. There are no timers, no continuous capture, and no microphone access. A single frame is captured only when you press a capture hotkey or click a capture button.</p>
+        </details>
+        <details>
+          <summary>Is TrueHalo free and open source?</summary>
+          <p>Yes — GPL-3.0, with no subscription, no accounts, and no telemetry. You only pay your chosen provider directly if you use a paid API model (or use free OpenRouter / local Ollama models).</p>
+        </details>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <div>GPL-3.0 · Built with Rust, Tauri 2, React &amp; Tailwind CSS</div>
+      <div style="display: flex; gap: 18px;">
+        <a href="https://github.com/Neksand/TrueHalo">GitHub</a>
+        <a href="https://github.com/Neksand/TrueHalo/releases">Releases</a>
+        <a href="https://github.com/Neksand/TrueHalo/discussions">Discussions</a>
+        <a href="https://github.com/Neksand/TrueHalo/blob/main/SECURITY.md">Security</a>
+      </div>
+    </footer>
+
+    <script>
+      (async () => {
+        try {
+          const res = await fetch("https://api.github.com/repos/Neksand/TrueHalo/releases/latest", {
+            headers: { Accept: "application/vnd.github+json" },
+          });
+          if (!res.ok) return;
+          const rel = await res.json();
+          const assets = Array.isArray(rel.assets) ? rel.assets : [];
+          const find = (ext) => assets.find((a) => a.name && a.name.endsWith(ext));
+          const mac = find(".dmg");
+          const win = find(".exe");
+          const deb = find(".deb");
+
+          if (mac) document.getElementById("dl-mac").href = mac.browser_download_url;
+          if (win) document.getElementById("dl-win").href = win.browser_download_url;
+          if (deb) document.getElementById("dl-linux").href = deb.browser_download_url;
+
+          const ua = navigator.userAgent || "";
+          const primary = document.getElementById("primary-dl");
+          if (/Win/i.test(ua) && win) {
+            primary.href = win.browser_download_url;
+            primary.textContent = `Download for Windows (${rel.tag_name})`;
+          } else if (/Mac/i.test(ua) && mac) {
+            primary.href = mac.browser_download_url;
+            primary.textContent = `Download for macOS (${rel.tag_name})`;
+          } else if (/Linux/i.test(ua) && deb) {
+            primary.href = deb.browser_download_url;
+            primary.textContent = `Download for Linux (${rel.tag_name})`;
+          }
+          if (rel.tag_name) {
+            document.getElementById("release-meta").textContent =
+              `${rel.tag_name} · macOS arm64 · Windows x64 · Linux x64 (.deb / AppImage / AUR)`;
+          }
+        } catch {
+          // Keep static fallback links.
+        }
+      })();
+    </script>
+  </body>
+</html>

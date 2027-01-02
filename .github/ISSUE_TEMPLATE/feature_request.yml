@@ -1,0 +1,34 @@
+name: Feature request
+description: Suggest an improvement, provider, workflow, or platform enhancement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the workflow or frustration you are hitting.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How should this work from a user's perspective?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or other tools that solve this well?
+
+  - type: checkboxes
+    id: alignment
+    attributes:
+      label: Project alignment
+      options:
+        - label: This keeps TrueHalo lightweight, privacy-first, and free of telemetry.
+        - label: This does not target cheating in exams, interviews, or proctored assessments.

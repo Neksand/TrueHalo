@@ -1,6 +1,6 @@
 # TrueHalo Architecture Document
 
-TrueHalo is a fast, responsive AI companion and screen overlay for macOS, Windows and Linux. It integrates multiple LLM providers (OpenRouter, Google Gemini, OpenAI, OpenCode Go, local servers), system credential storage and on-demand screen capture. Platform-specific code is quarantined behind small modules, so the frontend and the streaming core are shared.
+TrueHalo is a fast, privacy-first AI companion and screen overlay for macOS, Windows, and Linux. It integrates five provider options (OpenRouter, Google Gemini, OpenAI, OpenCode Go, and local OpenAI-compatible servers such as Ollama/LM Studio), OS credential storage, on-demand screen capture, and on-device OCR. Platform-specific code lives behind small modules so the React UI and Rust streaming core stay shared.
 
 ---
 
@@ -9,121 +9,98 @@ TrueHalo is a fast, responsive AI companion and screen overlay for macOS, Window
 ```
 TrueHalo/
 ├── src/                                  # React 18 + TypeScript + Tailwind CSS Frontend
-│   ├── assets/                           # Branding: Angel Halo icon
-│   ├── components/                       # Shared UI components
-│   │   └── markdown/                     # MarkdownRenderer (safe GFM & code blocks)
+│   ├── assets/                           # Branding icon (logo.png)
+│   ├── components/
+│   │   ├── ErrorBoundary.tsx             # Crash fallback + native log reporter
+│   │   └── markdown/MarkdownRenderer.tsx # Memoized safe GFM renderer + external link bridge
 │   ├── features/
-│   │   ├── chat/                         # ChatView, message bubbles, streaming cursor
-│   │   ├── providers/                    # ProviderSettingsModal, credential management
-│   │   └── capture/                      # Screen capture interface (multimodal attachments)
+│   │   ├── capture/PermissionModal.tsx   # Screen recording permission flow
+│   │   ├── chat/ChatView.tsx             # Memoized bubbles, RAF streaming, paste/drop, history
+│   │   ├── onboarding/OnboardingWizard.tsx # First-run setup wizard (caches catalog)
+│   │   └── providers/ProviderSettingsModal.tsx # Providers, Usage, Appearance, Hotkeys, Actions, Profiles, Privacy
 │   ├── lib/
-│   │   ├── types.ts                      # Common types (ChatMessage, ModelInfo, ProviderId)
-│   │   └── tauri.ts                      # Typed Tauri IPC bridge
-│   ├── styles/                           # Tailwind CSS tokens & window-effect rules
-│   ├── App.tsx                           # Root orchestrator
+│   │   ├── hotkeys.ts (+ .test.ts)       # Platform-aware shortcut formatting
+│   │   ├── pricing.ts (+ .test.ts)       # Cost calculation, token estimates & budget trimming
+│   │   ├── profiles.ts (+ .test.ts)      # Assistant profiles parsing & context builder
+│   │   ├── providers.ts                  # Shared provider metadata & catalog cache
+│   │   ├── quickActions.ts (+ .test.ts)  # Built-in & custom quick actions
+│   │   ├── tauri.ts                      # Typed Tauri IPC bridge
+│   │   ├── types.ts                      # Shared domain types
+│   │   └── updater.ts (+ .test.ts)       # GitHub release update checker
+│   ├── styles/index.css                  # Tailwind tokens & translucent backdrop CSS
+│   ├── App.tsx                           # Root orchestrator & preference hydration
 │   └── main.tsx                          # DOM mount
 ├── src-tauri/                            # Rust & Tauri 2 Native Backend
 │   ├── src/
-│   │   ├── main.rs                       # App binary entrypoint
-│   │   ├── lib.rs                        # Library entrypoint & builder initialization
-│   │   ├── app_state.rs                  # Active stream registry & cancellation
-│   │   ├── ai/                           # AI provider abstraction
+│   │   ├── main.rs                       # Binary entrypoint
+│   │   ├── lib.rs                        # App builder, tray, logging, geometry persistence
+│   │   ├── app_state.rs                  # Active stream cancellation registry & DB handle
+│   │   ├── hotkeys.rs                    # Global shortcut registration & validation
+│   │   ├── macos.rs                      # Minimal Objective-C runtime helpers
+│   │   ├── overlay.rs                    # Safe show/hide/visibility across platforms
+│   │   ├── ocr.rs                        # On-device OCR (macOS Vision, Windows OCR, Linux Tesseract)
+│   │   ├── ai/
+│   │   │   ├── mod.rs                    # Provider factory, pooled HTTP clients, error formatter
 │   │   │   ├── provider.rs               # AiProvider trait
-│   │   │   ├── types.rs                  # Common provider types
-│   │   │   ├── openai_compat.rs          # OpenAI, OpenRouter & local servers (one client)
-│   │   │   └── gemini.rs                 # Google Gemini API client
+│   │   │   ├── types.rs                  # Common provider/message/event types
+│   │   │   ├── sse.rs                    # Incremental byte-level SSE parser (UTF-8 & BOM safe)
+│   │   │   ├── openai_compat.rs          # OpenAI, OpenRouter, OpenCode Go & local servers
+│   │   │   └── gemini.rs                 # Google Gemini client (native systemInstruction + retry)
 │   │   ├── auth/
-│   │   │   ├── keychain.rs               # macOS: Security.framework Keychain
-│   │   │   ├── windows_store.rs          # Windows: Credential Manager (keyring)
-│   │   │   └── linux_store.rs            # Linux: Secret Service + file fallback
+│   │   │   ├── mod.rs                    # Shared keyring error/repair helpers
+│   │   │   ├── keychain.rs               # macOS Security.framework Keychain
+│   │   │   ├── windows_store.rs          # Windows Credential Manager
+│   │   │   └── linux_store.rs            # Linux Secret Service + 0600 file fallback
 │   │   ├── capture/
-│   │   │   ├── mod.rs                    # capture orchestration + downscale/JPEG compression
-│   │   │   ├── macos.rs                  # macOS: /usr/sbin/screencapture
-│   │   │   ├── windows.rs                # Windows: PowerShell + WinForms capture
-│   │   │   ├── linux.rs                  # Linux: xdg-desktop-portal screenshot
+│   │   │   ├── mod.rs                    # Orchestration + downscale/JPEG compression
+│   │   │   ├── macos.rs                  # /usr/sbin/screencapture
+│   │   │   ├── windows.rs                # DPI-aware PowerShell + WinForms capture
+│   │   │   ├── linux.rs                  # xdg-desktop-portal (ashpd) + UTF-8 URI decode
 │   │   │   └── permission.rs             # macOS TCC preflight/request FFI
-│   │   └── commands/                     # Tauri typed commands
-│   │       ├── ai_commands.rs            # list_models, start_stream, cancel_stream
-│   │       ├── auth_commands.rs          # save_api_key, delete_api_key, has_api_key
-│   │       ├── capture_commands.rs       # capture_screen, screen permission flow
-│   │       └── window_commands.rs        # overlay visibility, vibrancy, stealth mode
-│   ├── icons/                            # Icon assets (icns, ico, png 32..512)
-│   ├── Cargo.toml                        # Rust dependencies
-│   ├── tauri.conf.json                   # Tauri 2 configuration
-│   └── tauri.windows.conf.json           # Windows overrides (undecorated window, NSIS)
-├── scripts/
-│   ├── setup-signing.sh                  # creates the stable local signing identity
-│   └── build.sh                          # build + sign + verify + (optional) install
-├── docs/
-│   └── ARCHITECTURE.md
-├── SECURITY.md
-└── package.json
+│   │   ├── storage/db.rs                 # SQLite (WAL, foreign_keys, text-only JSON search, usage)
+│   │   └── commands/                     # Typed Tauri IPC command modules
+│   ├── icons/                            # App icons (icns, ico, png)
+│   ├── Cargo.toml                        # Rust dependencies & crate metadata
+│   ├── tauri.conf.json                   # Tauri 2 config
+│   └── tauri.windows.conf.json           # Windows overrides (NSIS, frameless window)
+├── packaging/
+│   ├── aur/                              # Arch Linux AUR (truehalo-bin)
+│   ├── homebrew/truehalo.rb              # macOS Homebrew Cask manifest
+│   └── scoop/truehalo.json               # Windows Scoop manifest
+├── site/                                 # Standalone GitHub Pages landing site + SEO files
+├── scripts/                              # build.sh, setup-signing.sh
+└── docs/                                 # Architecture, media, screenshots, social preview
 ```
 
 ---
 
 ## 2. Core Concepts
 
-### Provider Abstraction (`AiProvider`)
-All AI providers implement the `AiProvider` trait:
-```rust
-#[async_trait]
-pub trait AiProvider: Send + Sync {
-    fn provider_id(&self) -> &'static str;
-    async fn list_models(&self) -> Result<Vec<ModelInfo>>;
-    async fn stream(
-        &self,
-        request: CompletionRequest,
-        event_tx: mpsc::Sender<StreamEventPayload>,
-        cancel_rx: oneshot::Receiver<()>,
-    ) -> Result<()>;
-}
-```
+### Provider Abstraction & Pooled Streaming (`src-tauri/src/ai/`)
+- All providers implement `AiProvider` (`list_models`, `stream`).
+- OpenAI, OpenRouter, OpenCode Go, and local servers share `OpenAiCompatProvider`, parameterized by `CompatKind`.
+- Gemini uses native `systemInstruction` for system/profile prompts, sends keys in `x-goog-api-key`, retries transient `500/502/503/504` responses (up to 3 attempts), and waits for stream EOF before emitting `Done` (since Gemini attaches `usageMetadata` to every chunk).
+- Shared `OnceLock<reqwest::Client>` pools (`cloud_http_client`, `local_http_client`) avoid recreating TLS clients per request and enforce inactivity timeouts (`120 s` cloud / `300 s` local).
+- `sse.rs` parses Server-Sent Events directly from raw byte chunks, safely stripping leading UTF-8 BOMs and handling split multi-byte characters without external `eventsource-stream` dependencies.
 
 ### Cancellation Architecture
-Every streaming completion assigns a unique `stream_id` (UUIDv4).
-- The `AppState` holds an asynchronous map of `oneshot::Sender<()>` cancel channels.
-- When the user presses the **Stop** button (or hits `Escape`), `cancel_stream` drops or signals the cancel channel.
-- The provider loop terminates the HTTP stream immediately without lingering connection resources or token waste.
+Every stream gets a UUID `stream_id` registered in `AppState`. Cancelling via `Stop` or `Esc` signals the `oneshot::Sender<()>`, aborting the HTTP stream immediately. On the frontend, `ChatView` batches streaming deltas via `requestAnimationFrame`, renders earlier messages through `React.memo`, and flushes/cleans listeners cleanly on completion, error, or failure.
 
-### Zero-Exposure Keychain Storage
-- API keys are submitted over Tauri IPC directly into Apple's `Security.framework` via `SecGenericPassword`.
-- The frontend only knows whether a key exists (`has_api_key`), keeping secret credentials strictly isolated in native memory.
+### Zero-Exposure Credential Storage
+API keys are written to and read from OS credential stores inside `tokio::task::spawn_blocking` so prompts never block Tokio workers or the UI thread. Only `has_api_key` booleans cross back to the webview.
 
-### Screen Capture Permission (TCC)
-- TrueHalo asks macOS for Screen Recording access itself through `CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`; it never relies on the permission prompt of an `/usr/sbin/screencapture` subprocess.
-- The system dialog is shown at most once per process (guarded by an `AtomicBool`); afterwards the UI opens the exact System Settings pane and offers a restart, because macOS only applies a freshly granted permission after relaunch.
-- `capture_screen` never triggers the dialog implicitly: it returns `permission_required` and the frontend shows the permission guide.
+### Screen Capture & On-Device OCR
+- Captures hide the overlay first, compress raw PNGs to downscaled JPEGs in memory, and immediately delete temporary files.
+- **macOS**: `CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess` + `/usr/sbin/screencapture` + Vision OCR via JXA.
+- **Windows**: DPI-aware PowerShell + WinForms region picker (drawing on `$e.Graphics` to avoid GDI leaks) + `Windows.Media.Ocr`.
+- **Linux**: `xdg-desktop-portal` (`ashpd`) with clean cancel detection and UTF-8 `file://` decoding + `tesseract` CLI OCR when installed.
 
-### Stable Code Signing & TCC Durability
-- macOS keys the Screen Recording grant to the signed code's designated requirement. An ad-hoc signature is identified by its CDHash, which changes on every rebuild, so the grant silently stops matching and macOS asks again.
-- `scripts/setup-signing.sh` creates a stable local certificate (`TrueHalo Local Dev`); `scripts/build.sh` signs the whole bundle, so the requirement becomes `identifier "com.truehalo.desktop" and certificate root = H"..."` and the permission survives rebuilds.
+### Storage (`src-tauri/src/storage/db.rs`)
+- SQLite runs with `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, and `busy_timeout = 5000`, recovering cleanly from poisoned mutexes.
+- `search_sessions` queries session titles and JSON `text` parts via `json_each` so searches never scan base64 image payloads.
+- Window geometry updates are captured into atomics on the main thread and flushed by a background thread every `1.2 s`.
 
-### Screenshot Pipeline
-- Capture always happens while the overlay is hidden (the application is hidden, the window stays ordered in), so the app can never appear inside its own screenshot.
-- The raw PNG is decoded, downscaled to a preset longest edge (1152 / 1568 / 2048 px) and re-encoded as JPEG, cutting payloads from tens of megabytes to a few hundred kilobytes.
-- Only the newest screenshot is kept in the request history; older image parts are replaced with a placeholder before streaming.
-
-### Window Transparency & Stealth
-- The webview is transparent (`html`, `body`, `#root` are transparent) and a single `.app-backdrop` layer reads the `--window-opacity` CSS variable. The slider maps **1:1 to the alpha channel** (5% = almost invisible, 100% = genuinely solid), so transparency is real transparency rather than a permanent blur.
-- Blur is opt-in: `vibrancy` defaults to `false`. When enabled, a native `NSVisualEffectView` (`hudWindow` material) is applied through `window-vibrancy`; when disabled, any stale material is explicitly cleared at startup.
-- `NSWindowSharingNone` hides the window from other apps' recordings and screenshots.
-- An optional accessory activation policy removes the app from the Dock and ⌘Tab, with a menu bar icon providing Show/Hide, captures, Settings and Quit.
-
-### Window Lifecycle, Hotkey & Geometry
-- `Option+Space` toggles the overlay inside the Rust global-shortcut handler (no round-trip through the webview).
-- Toggles are debounced (180 ms) so key auto-repeat or duplicate plugin events cannot cause a show/hide flip-flop.
-- Hiding never calls `window.hide()`: ordering the **last** window out makes AppKit terminate the process ~1.7 s later (confirmed by logging `-[NSApplication terminate:]` and `applicationWillTerminate`). `overlay::hide` instead hides the **application** (`NSApp hide:`), which keeps the window ordered in — the process survives, the window still disappears from the screen and from screenshots — and `overlay::show` calls `unhide:`, `activateIgnoringOtherApps:` and `makeKeyAndOrderFront:`.
-- AppKit may only be used from the main thread: a direct call from a capture worker traps with `EXC_BREAKPOINT` / "Must only be used from the main thread". `overlay::show/hide` marshal work through `run_on_main_thread`, and `overlay::is_visible` answers from an atomic when called off the main thread.
-- `NSProcessInfo.disableAutomaticTermination` / `disableSuddenTermination` are called at startup as an extra guard for a menu-bar utility.
-- `RunEvent::ExitRequested` with `code: None` (emitted when the last window disappears) is **prevented**: a menu-bar utility must survive losing its window. An explicit quit (tray → Quit, ⌘Q, `app.exit(0)`) still exits.
-- If the main window is ever destroyed, `ensure_main_window` recreates it on the next hotkey/tray action.
-- The window frame (position + size, physical pixels) is captured from `WindowEvent::Moved/Resized` into atomics and flushed to the `preferences` table by a background thread every 1.2 s (no AppKit access off the main thread), then restored on launch, clamped to an existing monitor.
-- Everything is logged to `~/Library/Logs/TrueHalo/truehalo.log` (2 MB rotation), because Finder launches discard stdout.
-
-### Keychain Access Control (no repeated password prompts)
-- macOS binds a keychain item's ACL to the exact code signature that created it. Updating an existing item keeps the old ACL, which is why an older build kept triggering the login-password dialog.
-- `save_credential` therefore **deletes and re-creates** the item, binding it to the current stable certificate.
-- `has_credential` queries **attributes only** (`kSecReturnAttributes`, no `kSecReturnData`), which never touches the protected secret and never raises a prompt — so opening Settings or launching the app is silent.
-- Settings → Privacy → *Password prompt when accessing keys* runs `repair_keychain_access`, which reads each existing key once (one system dialog) and rewrites it with the current signature.
-
+### Window Transparency, Stealth & Lifecycle
+- `.app-backdrop` maps `--window-opacity` 1:1 to alpha (`5–100%`), with opt-in native vibrancy/acrylic.
+- Screen-recording protection uses `NSWindowSharingNone` (macOS) and `WDA_EXCLUDEFROMCAPTURE` (Windows 10 2004+, forcing opaque composition to prevent black-box capture holes).
+- Hiding on macOS calls `NSApp hide:` on the main thread with automatic/sudden termination disabled so the menu-bar process survives cleanly.

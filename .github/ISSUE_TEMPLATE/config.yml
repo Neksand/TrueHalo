@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Ideas (GitHub Discussions)
+    url: https://github.com/Neksand/TrueHalo/discussions
+    about: Ask setup questions, share Quick Actions or Profiles, and discuss ideas.
+  - name: Security Vulnerability
+    url: https://github.com/Neksand/TrueHalo/security/advisories/new
+    about: Please report security issues privately instead of opening a public issue.

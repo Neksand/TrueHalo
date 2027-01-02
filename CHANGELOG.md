@@ -6,33 +6,69 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
-### Fixed
-- Windows and Linux builds compile again: `KeychainError` is re-exported from the shared credential
-  store backend, fixing `cargo test` and release builds on both platforms.
-- The live token estimate now counts the selected profile, conversation history (with older
-  screenshots stripped) and the pending prompt/capture, matching what is actually sent.
-- Clearing chat history from Settings also resets the open conversation, and confirmation/error
-  feedback now appears in the Profiles and Privacy tabs and when history is cleared.
-
-- Provider errors are now one readable line instead of raw JSON: OpenRouter upstream reasons and
-  provider names are surfaced (e.g. Nvidia `content safety screening is temporarily unavailable`)
-  with a status-specific hint, and mid-stream SSE error events are handled instead of ending with
-  an empty answer.
-- Transient provider outages (HTTP 500/502/503/504) are retried up to 3 times before showing an
-  error.
-
 ### Security
-- Refreshed Rust dependencies (`serde_json` 1.0.157+, `url` 2.5.9+, `cookie` 0.18.3+, Tauri
-  2.13.1) and moved to rusqlite 0.43; `cargo audit` reports no vulnerabilities.
-- Refreshed npm dependencies within their semver ranges.
-
-### Changed
-- README: documented Node.js 22.13+, the AUR packaging location and Linux in the tech-stack table.
+- Replaced `eventsource-stream` 0.2.3 (RUSTSEC-2026-0733, panic on leading UTF-8 BOM) with an
+  in-house incremental byte-level SSE parser (`src-tauri/src/ai/sse.rs`).
+- Upgraded `zbus` to 6.12.0 (closes RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0752) and
+  `field-offset` to 0.3.8 (no longer yanked); `cargo audit` and `npm audit --omit=dev` both report
+  **0 vulnerabilities**.
+- Upgraded `rusqlite` to 0.44 and `window-vibrancy` to 0.9.
+- Refreshed Rust dependencies (`serde_json`, `url`, `cookie`, Tauri 2.13.1) and npm dependencies
+  within their semver ranges.
+- Release workflow now requires passing dependency audits and publishes `SHA256SUMS.txt`.
 
 ### Added
 - **OpenCode Go provider** — OpenCode Go subscription endpoint (`https://opencode.ai/inference/go/openai/v1`)
   with `x-opencode-session` and an identifying user agent, live model catalog with vision/pricing
   metadata, and Muse Ember 1.1 as the default model.
+- **Linux local OCR** — on-device text recognition via `tesseract` when `tesseract-ocr` is installed.
+- **Clipboard paste & drag-and-drop** — paste screenshots (`Ctrl+V`/`Cmd+V`) or drop image files
+  directly onto the overlay.
+- **GitHub Pages landing site**, `docs/media/social-preview.png`, externalized size-comparison SVG,
+  Homebrew Cask and Scoop manifests, Code of Conduct, YAML Issue Forms, and PR template.
+- Expanded unit tests: SSE parser, OpenAI/local vision detection, Gemini `systemInstruction`,
+  SQLite search ignoring base64 blobs, profiles, quick actions, and hotkey formatting.
+
+### Changed
+- **Streaming & UI performance**: shared pooled `reqwest::Client` instances, `React.memo` message
+  bubbles and Markdown renderer, `requestAnimationFrame`-batched streaming updates, smart
+  auto-scroll (respects scrolling up to read), and SQLite WAL mode with `foreign_keys = ON`.
+- **Gemini native `systemInstruction`**: system prompts and profiles are sent via Gemini's native
+  field instead of masquerading as user turns, with transient 500/502/503/504 retry backoff.
+- Gemini default model updated from `gemini-1.5-flash` to `gemini-2.5-flash`.
+- Expanded OpenAI model filter (includes `o3`, `o4`, `gpt-4.1`, `gpt-5`; excludes audio/realtime/tts)
+  and modern Ollama vision detection (`gemma3`, `qwen2.5-vl`, `qwen3-vl`, `llama4`, `pixtral`,
+  `mistral-small3.1`, etc.).
+- OpenRouter `HTTP-Referer` now points to `https://github.com/Neksand/TrueHalo`.
+- `scripts/build.sh --dmg` now works standalone without `--install`.
+- README overhauled for quick install, badges, GitHub SEO, and visual clarity.
+
+### Fixed
+- **Gemini & OpenAI-compatible premature stream truncation**: wait for `[DONE]` / stream EOF before
+  emitting `Done` so Gemini responses (which include `usageMetadata` on every chunk) are never cut
+  off early.
+- Keychain reads in `list_models` and `start_stream` now run on `spawn_blocking` instead of
+  blocking Tokio worker threads.
+- Linux Desktop Portal cancellation returns `Cancelled` cleanly instead of an error; URI percent-
+  decoding preserves multi-byte UTF-8 paths.
+- Windows capture script enables DPI awareness, draws on `$e.Graphics` instead of leaking
+  `CreateGraphics()` handles, and guards `MouseUp` without a start point.
+- SQLite `search_sessions` searches JSON `text` parts only instead of scanning base64 image blobs.
+- Links inside AI Markdown answers open in the system browser via `open_external`.
+- Toast notifications (exports and token-budget trims) now show even when the history sidebar is
+  closed.
+- `history:cleared` listener subscribes once without stale closures; failed `startStream` calls
+  clean up listeners and empty assistant bubbles; global `Escape` stops streaming or hides the
+  overlay; Settings modal supports `Enter` to save keys/endpoints, `Escape` to close, ARIA dialog
+  roles, and persists `local_endpoint` before refreshing local models.
+- Onboarding wizard caches the fetched model catalog immediately and formats `ollama serve` cleanly.
+- Windows and Linux builds compile cleanly (`KeychainError` re-exported from the shared credential
+  backend).
+- Live token estimate includes profile, history (with older screenshots stripped), and pending
+  prompt/capture.
+- Clearing chat history resets the open conversation and shows feedback in Profiles/Privacy tabs.
+- Provider errors format as one readable line (surfacing OpenRouter upstream reasons and mid-stream
+  SSE errors) with up to 3 retries on transient 500/502/503/504 outages.
 
 ## [0.4.4] — 2026-11-19
 
@@ -132,6 +168,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - A UI render error now shows a visible fallback and writes the details to the native log instead of leaving an empty window.
 - Opening Settings from the tray now activates the window; the hotkey still shows the overlay without stealing focus.
 
+### Changed
+- Settings and the setup wizard share one provider catalog; pricing helpers live in one module.
+- Removed the placeholder model-compare panel until parallel streaming ships.
+
 ## [0.2.1] — 2026-10-28
 
 ### Fixed
@@ -146,26 +186,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Settings and the setup wizard share one provider catalog; pricing helpers live in one module.
 - Removed the placeholder model-compare panel until parallel streaming ships.
 
-## [Unreleased]
+## [0.2.0] — 2026-10-26
 
-### Fixed
-- Windows: recording protection no longer leaves a black rectangle where the overlay was. While
-  protection is on the window becomes fully opaque and drops the DWM transparency composition,
-  acrylic blur and the window shadow — all of them are composited outside the excluded surface and
-  were painted as a hole in the capture. Transparency and glass are restored when it is off.
-
-### Changed
-- Windows: hotkey hints now show `Alt+Space`, `Alt+Shift+2` and `Alt+Shift+3` instead of the
-  macOS glyphs (`⌥`, `⇧`).
-- Windows: the "hide from the Dock / taskbar" switch reverts when the platform cannot honour it,
-  so the UI never claims a change that did not happen.
-- README rewritten in plain language and now embeds the 37-second launch film.
-
-### Planned
-- Assistant profiles with file-based context injection
-- Smart token optimization (same answer quality, fewer tokens)
-- Major CPU and memory reduction
-- Optional click-through mode
+- Cost dashboard: Usage tab (cards, per-model table, 7-day chart).
+- Model compare: split-view framework (Side A / Side B) with toggle.
+- All phases completed; open-source release v0.2.0.
 
 ## [0.1.1] — 2026-10-25
 
@@ -173,10 +198,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Light optimization and clean-up: `clippy`, `tsc`, `eslint`, cargo tests — all green.
 - Version bumped to 0.1.1 in `package.json`, `Cargo.toml`, `tauri.conf.json`.
 - All fixes from the 0.1.0 follow-up releases (DWM transparency, hotkey labels, accessory/vibrancy revert) rolled into the new tag.
-
-### Added
-- README now includes the 37-second launch film (animated preview + MP4 link).
-- Settings explain the Windows opacity/glass trade-off when screen-recording protection is enabled.
+- Windows: recording protection no longer leaves a black rectangle where the overlay was. While
+  protection is on the window becomes fully opaque and drops the DWM transparency composition,
+  acrylic blur and the window shadow — all of them are composited outside the excluded surface and
+  were painted as a hole in the capture. Transparency and glass are restored when it is off.
+- Windows: hotkey hints now show `Alt+Space`, `Alt+Shift+2` and `Alt+Shift+3` instead of the
+  macOS glyphs (`⌥`, `⇧`).
+- Windows: the "hide from the Dock / taskbar" switch reverts when the platform cannot honour it,
+  so the UI never claims a change that did not happen.
+- README rewritten in plain language and now embeds the 37-second launch film.
 
 ## [0.1.0] — 2026-10-20
 
@@ -213,16 +243,17 @@ First public release.
 - Duplicate hotkey listeners no longer trigger two parallel captures.
 - API key status checks no longer raise the macOS login-password dialog.
 
-[0.1.1]: https://github.com/Neksand/TrueHalo/releases/tag/v0.1.1
-[0.1.0]: https://github.com/Neksand/TrueHalo/releases/tag/v0.1.0
-[Unreleased]: https://github.com/Neksand/TrueHalo/compare/v0.1.1...HEAD
-
-## [0.2.0] — 2026-10-26
-
-- Cost dashboard: Usage tab (cards, per-model table, 7-day chart).
-- Model compare: split-view framework (Side A / Side B) with toggle.
-- All phases completed; open-source release v0.2.0.
-
+[Unreleased]: https://github.com/Neksand/TrueHalo/compare/v0.4.4...HEAD
 [0.4.4]: https://github.com/Neksand/TrueHalo/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/Neksand/TrueHalo/compare/v0.4.2...v0.4.3
-
+[0.4.2]: https://github.com/Neksand/TrueHalo/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/Neksand/TrueHalo/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/Neksand/TrueHalo/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/Neksand/TrueHalo/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/Neksand/TrueHalo/compare/v0.2.3...v0.3.0
+[0.2.3]: https://github.com/Neksand/TrueHalo/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/Neksand/TrueHalo/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/Neksand/TrueHalo/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Neksand/TrueHalo/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/Neksand/TrueHalo/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/Neksand/TrueHalo/releases/tag/v0.1.0

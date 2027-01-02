@@ -1,0 +1,66 @@
+name: Bug report
+description: Report a crash, rendering issue, capture problem, or unexpected behavior in TrueHalo.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please do **not** open a public issue — use [GitHub Private Security Advisories](https://github.com/Neksand/TrueHalo/security/advisories/new).
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS 15+ (Apple Silicon)
+        - macOS 13–14 (Apple Silicon)
+        - Windows 11 (x64)
+        - Windows 10 2004+ (x64)
+        - Linux (Ubuntu / Debian x64)
+        - Linux (Arch / AUR x64)
+        - Linux (Other)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: TrueHalo version
+      placeholder: e.g. 0.4.4
+    validations:
+      required: true
+
+  - type: input
+    id: provider
+    attributes:
+      label: Provider & model (if relevant)
+      placeholder: e.g. OpenRouter / minimax/minimax-m3.1-flash:free, Gemini / gemini-2.5-flash, Ollama / gemma3:12b
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear summary of the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open TrueHalo
+        2. Press Alt+Shift+2
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: |
+        Optional. Never paste API keys!
+        Logs: macOS `~/Library/Logs/TrueHalo/truehalo.log` · Windows `%LOCALAPPDATA%\TrueHalo\logs\truehalo.log` · Linux `~/.local/state/truehalo/truehalo.log`
+      render: text

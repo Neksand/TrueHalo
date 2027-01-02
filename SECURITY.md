@@ -1,6 +1,22 @@
-# TrueHalo Security Architecture & Threat Model
+# TrueHalo Security Architecture & Vulnerability Reporting
 
-TrueHalo is built strictly following the principle of least privilege, zero-knowledge credential storage, and strict platform compliance.
+TrueHalo is built following least privilege, zero-exposure credential storage, and strict platform compliance.
+
+---
+
+## Reporting a Vulnerability
+
+Please do **not** open a public GitHub issue for security vulnerabilities.
+
+Instead, report issues privately via
+**[GitHub Private Security Advisories](https://github.com/Neksand/TrueHalo/security/advisories/new)**.
+Include:
+
+- TrueHalo version and operating system
+- Steps to reproduce or proof of concept
+- Potential impact
+
+We will acknowledge reports and coordinate a fix before public disclosure.
 
 ---
 
@@ -8,31 +24,30 @@ TrueHalo is built strictly following the principle of least privilege, zero-know
 
 | Surface | Defense & Design Decision |
 |---|---|
-| **API Keys & Credentials** | Stored strictly in the **system credential store** — macOS Keychain (`Security.framework`, `SecGenericPassword`) today, Windows Credential Manager in the Windows port. Keys are **never** persisted to plaintext config files, `.env`, SQLite databases, frontend `localStorage`/`sessionStorage`, or debug logs. |
-| **Frontend IPC** | Tauri 2 IPC commands do not return secret keys to the webview. Commands only expose boolean status checks (`has_api_key`) and credential lifecycle triggers (`save_api_key`, `delete_api_key`). |
-| **Content Security Policy (CSP)** | Enforces strict CSP: restricts script execution to `'self'`, prevents inline script injections, disables unapproved external navigation. |
-| **Markdown / Model Outputs** | Markdown rendering sanitizes HTML tags. Model output text is rendered purely as text nodes and safe markdown components. No `dangerouslySetInnerHTML` is used. |
-| **Network Traffic** | Direct outbound HTTPS/TLS connections to official API endpoints (`openrouter.ai`, `googleapis.com`, `api.openai.com`). No telemetry, analytics, or background tracking. |
-| **Screen Capture & Privacy** | Screen capture is strictly on-demand. TrueHalo does not run background recording or covert screen polling. Screenshots are captured only after hiding the overlay window, are downscaled/compressed in memory, and are transmitted only when the user explicitly clicks send. Temporary PNG files are deleted immediately after processing. |
-| **Screen Recording Permission (TCC)** | Requested through Apple's own CoreGraphics APIs (`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`), never through a spawned helper process. The system dialog is shown at most once per run; everything else goes through the documented System Settings pane. |
-| **Code Signing** | The bundle is signed with a stable local identity (`TrueHalo Local Dev`, a self-signed code-signing certificate kept in the user's login keychain) and verified with `codesign --verify --deep --strict` on every build. This keeps the Screen Recording grant valid instead of requiring the user to re-approve each build. |
-| **macOS Transparency & Window Privacy** | Uses official AppKit & Tauri window APIs. No undocumented private APIs or surveillance bypasses are used. |
+| **API Keys & Credentials** | Stored strictly in the **system credential store** — macOS Keychain (`Security.framework`, `SecGenericPassword`), Windows Credential Manager (`keyring`), and Linux Secret Service (with a `0600` file fallback under `~/.local/share/truehalo/credentials/` when no keyring daemon runs). Keys are **never** persisted to plaintext config files, `.env`, SQLite databases, frontend storage, or debug logs. |
+| **Frontend IPC** | Tauri 2 IPC commands do not return secret keys to the webview. Commands only expose boolean status checks (`has_api_key`) and credential lifecycle triggers (`save_api_key`, `delete_api_key`). Key reads execute on blocking worker threads and validate against control characters before sending HTTP headers. |
+| **Content Security Policy (CSP)** | Restricts script execution to `'self'`, prevents inline script injections, and routes external links through `open_external`, which accepts `https://` URLs only. |
+| **Markdown / Model Outputs** | Markdown rendering sanitizes HTML tags. Model output text is rendered as React text nodes and safe components — no `dangerouslySetInnerHTML`. |
+| **Network Traffic** | Direct outbound HTTPS/TLS connections only to the provider you select (`openrouter.ai`, `generativelanguage.googleapis.com`, `api.openai.com`, `opencode.ai`, or your configured local server endpoint). Windows builds trust the native OS certificate store alongside bundled roots. Gemini API keys are passed in the `x-goog-api-key` header, never in the URL. |
+| **Screen Capture & Privacy** | Strictly on-demand — no background recording, timers, or microphone access. Screenshots are captured only after hiding the overlay, compressed in memory, and temporary files are deleted immediately. Local OCR runs entirely on-device (macOS Vision, Windows OCR, Linux Tesseract). |
+| **Screen Recording Permission (TCC)** | Requested through Apple's CoreGraphics APIs (`CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess`). The system prompt is shown at most once per run. |
+| **Code Signing** | Local macOS builds are signed with a stable certificate (`TrueHalo Local Dev`) and verified with `codesign --verify --deep --strict`. Releases publish `SHA256SUMS.txt` alongside all installers. |
+| **Supply-Chain Audits** | Every push, pull request, and release runs production `npm audit` and `cargo audit`; releases are blocked unless audits pass. |
+| **Window Privacy** | Uses official platform APIs (`NSWindowSharingNone` on macOS, `WDA_EXCLUDEFROMCAPTURE` on Windows 10 2004+). |
 
 ---
 
 ## 2. Stored Data
 
-- **System credential store** (macOS Keychain; Windows Credential Manager in the port):
+- **System credential store**:
   - Service: `com.truehalo.desktop`
-  - Accounts: `provider:openrouter`, `provider:gemini`, `provider:openai`
-  - Protection: Protected by macOS user login and system access control.
-  - **Access control (ACL)**: the OS binds each item's ACL to the exact code signature. `save_credential` deletes and re-creates the item so it belongs to the current stable certificate, and `has_credential` asks only for item *attributes* (`kSecReturnAttributes`), never the secret — so status checks in Settings cannot raise the login-password dialog. Keys saved by older builds can be re-bound once through Settings → Privacy → "Fix".
-- **Application Preferences & History**:
-  - Active provider / model choices.
-  - Window opacity, vibrancy, stealth and screenshot compression settings.
-  - Window position and size (physical pixels), restored on launch.
-  - Chat history (local SQLite).
-  - No secret tokens are ever placed in the database.
+  - Accounts: `provider:openrouter`, `provider:gemini`, `provider:openai`, `provider:opencode` (`local` requires no API key)
+  - **macOS ACL hygiene**: `save_credential` deletes and re-creates items so they bind to the current signing certificate; `has_credential` requests attributes only (`kSecReturnAttributes`), avoiding unnecessary password prompts.
+- **Local SQLite database** (WAL mode, `foreign_keys = ON`):
+  - Active provider / model choices and cached model catalog metadata (no API keys).
+  - Window opacity, vibrancy, stealth, capture compression, hotkey bindings, token budget, quick actions, and assistant profiles.
+  - Window position and size (physical pixels).
+  - Chat history (supports text-only mode and ephemeral wipe-on-quit).
 
 ---
 
@@ -41,23 +56,25 @@ TrueHalo is built strictly following the principle of least privilege, zero-know
 ```
 +-------------------------------------------------------------+
 |                      React Webview                          |
-|  - UI / Markdown Renderer                                    |
+|  - UI / Memoized Markdown Renderer                          |
 |  - No API keys in memory                                    |
 +------------------------------+------------------------------+
                                | Typed IPC (invoke/listen)
                                v
 +-------------------------------------------------------------+
 |                    Tauri 2 Rust Backend                     |
-|  - AppState / Stream Management                              |
-|  - Queries macOS Keychain for key on request execution       |
-|  - Performs direct TLS requests via reqwest                  |
+|  - AppState / Stream Registry / Pooled HTTP Clients         |
+|  - Reads OS credential store on blocking thread             |
+|  - Byte-level SSE streaming parser                          |
 +------------------------------+------------------------------+
-                               | TLS / HTTPS (SSE Stream)
+                               | TLS / HTTPS (or localhost)
                                v
               +----------------------------------+
-              | External AI Providers            |
-              | - OpenRouter.ai                  |
-              | - Google Gemini API              |
-              | - OpenAI API                     |
+              | Selected AI Provider             |
+              | - OpenRouter                     |
+              | - Google Gemini                  |
+              | - OpenAI                         |
+              | - OpenCode Go                    |
+              | - Local (Ollama / LM Studio)     |
               +----------------------------------+
 ```
