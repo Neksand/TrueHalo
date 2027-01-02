@@ -256,9 +256,23 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setSelectedProvider(activeProvider);
       tauriApi.appVersion().then(setAppVersion).catch(() => {});
     }
-  }, [isOpen]);
+  }, [isOpen, activeProvider]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (isOpen) {
@@ -496,8 +510,27 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
   // previous render") and left Settings blank.
   if (!isOpen) return null;
 
+  const handleSaveLocalEndpoint = async () => {
+    const endpoint = localEndpointInput.trim() || "http://localhost:11434/v1";
+    onChangeSettings({ localEndpoint: endpoint });
+    setLocalEndpointInput("");
+    setHasKey(true);
+    setMessage({ type: "success", text: "Endpoint saved. Fetching models…" });
+    try {
+      await tauriApi.setPreference("local_endpoint", endpoint);
+    } catch (err) {
+      console.warn("Could not persist local endpoint before refresh:", err);
+    }
+    await fetchModels("local");
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="TrueHalo Settings"
+      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+    >
       <div className="bg-surface-card border border-surface-border rounded-xl w-full max-w-3xl max-h-[88vh] flex flex-col shadow-halo overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div
@@ -608,17 +641,16 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                       placeholder="http://localhost:11434/v1"
                       value={localEndpointInput}
                       onChange={(e) => setLocalEndpointInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleSaveLocalEndpoint();
+                        }
+                      }}
                       className="flex-1 bg-[#0b0c10] border border-surface-border focus:border-halo-accent rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none transition-colors font-mono"
                     />
                     <button
-                      onClick={() => {
-                        const endpoint = localEndpointInput.trim() || "http://localhost:11434/v1";
-                        onChangeSettings({ localEndpoint: endpoint });
-                        setLocalEndpointInput("");
-                        setHasKey(true);
-                        setMessage({ type: "success", text: "Endpoint saved. Fetching models…" });
-                        fetchModels("local");
-                      }}
+                      onClick={() => void handleSaveLocalEndpoint()}
                       className="px-4 py-2 bg-halo-accent hover:bg-halo-accent/90 text-white text-xs font-medium rounded-lg shadow-halo-sm transition-all shrink-0"
                     >
                       Save
@@ -684,6 +716,12 @@ export const ProviderSettingsModal: React.FC<ProviderSettingsModalProps> = ({
                       placeholder={hasKey ? "••••••••••••••••••••••••" : "Paste your key (sk-...)"}
                       value={apiKeyInput}
                       onChange={(e) => setApiKeyInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !saving && apiKeyInput.trim()) {
+                          e.preventDefault();
+                          void handleSaveKey();
+                        }
+                      }}
                       className="w-full bg-[#0b0c10] border border-surface-border focus:border-halo-accent rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none pr-8 transition-colors"
                     />
                     <button

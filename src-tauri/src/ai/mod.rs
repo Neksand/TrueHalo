@@ -1,6 +1,7 @@
 pub mod gemini;
 pub mod openai_compat;
 pub mod provider;
+pub(crate) mod sse;
 pub mod types;
 
 use anyhow::{anyhow, Result};
@@ -8,6 +9,36 @@ use gemini::GeminiProvider;
 use openai_compat::OpenAiCompatProvider;
 use provider::AiProvider;
 use serde_json::Value;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+fn build_http_client(read_timeout_secs: u64) -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(concat!("TrueHalo/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        // Inactivity timeout: SSE responses can legitimately run for minutes,
+        // so do not cap the total request duration.
+        .read_timeout(Duration::from_secs(read_timeout_secs))
+        .build()
+        .unwrap_or_default()
+}
+
+/// Shared pooled HTTP client for cloud AI providers (120 s inactivity timeout).
+pub(crate) fn cloud_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| build_http_client(120))
+}
+
+/// Shared pooled HTTP client for local servers (300 s inactivity timeout).
+pub(crate) fn local_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| build_http_client(300))
+}
+
+/// HTTP statuses that usually represent transient upstream outages.
+pub(crate) fn is_transient_status(code: u16) -> bool {
+    matches!(code, 500 | 502 | 503 | 504)
+}
 
 fn truncate_chars(value: &str, max: usize) -> String {
     if value.chars().count() <= max {

@@ -78,6 +78,7 @@ impl DatabaseManager {
 
         let conn = Connection::open(&db_path)
             .with_context(|| format!("Failed to open SQLite database at {:?}", db_path))?;
+        let _ = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
 
         let manager = Self {
             conn: Mutex::new(conn),
@@ -100,6 +101,9 @@ impl DatabaseManager {
 
         conn.execute_batch(
             "
+            PRAGMA foreign_keys = ON;
+            PRAGMA busy_timeout = 5000;
+
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -199,7 +203,7 @@ impl DatabaseManager {
         Ok(())
     }
 
-    /// Search session titles and message text.
+    /// Search session titles and message text (ignoring base64 image payloads).
     pub fn search_sessions(&self, query: &str) -> Result<Vec<SessionRecord>> {
         let conn = self.lock();
         let pattern = format!("%{}%", query.trim());
@@ -207,7 +211,15 @@ impl DatabaseManager {
             "SELECT DISTINCT s.id, s.title, s.provider, s.model, s.created_at, s.updated_at
              FROM sessions s
              LEFT JOIN messages m ON m.session_id = s.id
-             WHERE s.title LIKE ?1 OR m.content_json LIKE ?1
+             WHERE s.title LIKE ?1
+                OR CASE
+                     WHEN json_valid(m.content_json) THEN EXISTS (
+                       SELECT 1 FROM json_each(m.content_json)
+                       WHERE json_extract(value, '$.type') = 'text'
+                         AND json_extract(value, '$.text') LIKE ?1
+                     )
+                     ELSE m.content_json LIKE ?1
+                   END
              ORDER BY s.updated_at DESC",
         )?;
 
@@ -509,5 +521,29 @@ mod tests {
         }));
         assert!(poisoned.is_err());
         assert!(db.list_sessions().is_ok());
+    }
+
+    #[test]
+    fn test_search_ignores_base64_image_payloads() {
+        let db = DatabaseManager::new_in_memory().unwrap();
+        db.create_session("empty-title", "Architecture notes", "openrouter", "model-a")
+            .unwrap();
+        db.create_session("img-session", "Screenshot", "openrouter", "model-a")
+            .unwrap();
+        db.save_message(
+            "msg-img",
+            "img-session",
+            "user",
+            r#"[{"type":"text","text":"Check layout"},{"type":"image_base64","media_type":"image/png","data":"ZGF0YXNlY3JldG5lZWRsZQ=="}]"#,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(db.search_sessions("Architecture").unwrap().len(), 1);
+        assert_eq!(db.search_sessions("layout").unwrap().len(), 1);
+        assert!(db
+            .search_sessions("ZGF0YXNlY3JldG5lZWRsZQ")
+            .unwrap()
+            .is_empty());
     }
 }

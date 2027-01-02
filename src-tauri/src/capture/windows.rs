@@ -16,6 +16,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const SCRIPT: &str = r#"
 param([string]$Out, [int]$Interactive)
+try {
+    Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();' -Name 'DpiHelper' -Namespace 'TrueHalo' -PassThru | Out-Null
+    [void][TrueHalo.DpiHelper]::SetProcessDPIAware()
+} catch {}
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 
@@ -55,18 +59,20 @@ $form.Add_MouseMove({
     if ($script:start) { $script:end = $e.Location; $form.Invalidate() }
 })
 $form.Add_Paint({
+    param($s, $e)
     if ($script:start -and $script:end) {
         $x = [Math]::Min($script:start.X, $script:end.X)
         $y = [Math]::Min($script:start.Y, $script:end.Y)
         $w = [Math]::Abs($script:start.X - $script:end.X)
         $h = [Math]::Abs($script:start.Y - $script:end.Y)
         $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 255, 90, 60)), 2
-        $form.CreateGraphics().DrawRectangle($pen, $x, $y, $w, $h)
+        $e.Graphics.DrawRectangle($pen, $x, $y, $w, $h)
         $pen.Dispose()
     }
 })
 $form.Add_MouseUp({
     param($s, $e)
+    if (-not $script:start) { $form.Close(); return }
     $sx = [Math]::Min($script:start.X, $e.Location.X)
     $sy = [Math]::Min($script:start.Y, $e.Location.Y)
     $sw = [Math]::Abs($script:start.X - $e.Location.X)

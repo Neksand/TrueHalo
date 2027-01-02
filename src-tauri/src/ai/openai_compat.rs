@@ -13,7 +13,6 @@ use super::types::{
 };
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
-use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -32,7 +31,7 @@ pub struct OpenAiCompatProvider {
     kind: CompatKind,
     base_url: String,
     api_key: String,
-    client: reqwest::Client,
+    client: &'static reqwest::Client,
 }
 
 impl OpenAiCompatProvider {
@@ -65,17 +64,16 @@ impl OpenAiCompatProvider {
 
     fn new(kind: CompatKind, base_url: &str, api_key: String) -> Self {
         // Local models can take a while to load and stream.
-        let read_timeout = if kind == CompatKind::Local { 300 } else { 120 };
+        let client = if kind == CompatKind::Local {
+            super::local_http_client()
+        } else {
+            super::cloud_http_client()
+        };
         Self {
             kind,
             base_url: base_url.trim().trim_end_matches('/').to_string(),
             api_key,
-            client: reqwest::Client::builder()
-                .user_agent(concat!("TrueHalo/", env!("CARGO_PKG_VERSION")))
-                .connect_timeout(std::time::Duration::from_secs(15))
-                .read_timeout(std::time::Duration::from_secs(read_timeout))
-                .build()
-                .unwrap_or_default(),
+            client,
         }
     }
 
@@ -120,7 +118,7 @@ impl OpenAiCompatProvider {
         if self.kind == CompatKind::OpenRouter {
             headers.insert(
                 "HTTP-Referer",
-                HeaderValue::from_static("https://truehalo.app"),
+                HeaderValue::from_static("https://github.com/Neksand/TrueHalo"),
             );
             headers.insert("X-Title", HeaderValue::from_static("TrueHalo"));
         }
@@ -137,14 +135,41 @@ impl OpenAiCompatProvider {
     }
 
     fn model_from_openai(item: CompatModelItem) -> Option<ModelInfo> {
-        if !(item.id.starts_with("gpt-")
-            || item.id.starts_with("o1")
-            || item.id.starts_with("chatgpt"))
-        {
+        let lower = item.id.to_ascii_lowercase();
+        let is_chat_family = lower.starts_with("gpt-")
+            || lower.starts_with("o1")
+            || lower.starts_with("o3")
+            || lower.starts_with("o4")
+            || lower.starts_with("chatgpt");
+        if !is_chat_family {
             return None;
         }
-        let supports_vision =
-            item.id.contains("4o") || item.id.contains("vision") || item.id.contains("o1");
+        let excluded = [
+            "audio",
+            "realtime",
+            "transcribe",
+            "tts",
+            "instruct",
+            "embedding",
+            "moderation",
+            "dall-e",
+            "whisper",
+            "image-",
+            "sora",
+        ];
+        if excluded.iter().any(|token| lower.contains(token)) {
+            return None;
+        }
+        let supports_vision = !lower.starts_with("o1-mini")
+            && !lower.starts_with("o3-mini")
+            && (lower.contains("4o")
+                || lower.contains("4.1")
+                || lower.starts_with("gpt-5")
+                || lower.contains("vision")
+                || lower.starts_with("o1")
+                || lower.starts_with("o3")
+                || lower.starts_with("o4")
+                || lower.starts_with("chatgpt"));
         Some(ModelInfo {
             name: item.id.clone(),
             id: item.id,
@@ -398,9 +423,20 @@ fn looks_like_vision_model(id: &str) -> bool {
         "moondream",
         "minicpm",
         "qwen2-vl",
+        "qwen2.5-vl",
+        "qwen3-vl",
         "qwen-vl",
         "bakllava",
         "obsidian",
+        "gemma3",
+        "gemma-3",
+        "llama4",
+        "pixtral",
+        "internvl",
+        "smolvlm",
+        "molmo",
+        "multimodal",
+        "mistral-small3.1",
     ]
     .iter()
     .any(|hint| lower.contains(hint))
@@ -531,7 +567,7 @@ impl AiProvider for OpenAiCompatProvider {
             if status.is_success() {
                 break resp;
             }
-            if matches!(status.as_u16(), 500 | 502 | 503 | 504) && attempts < 3 {
+            if super::is_transient_status(status.as_u16()) && attempts < 3 {
                 tracing::warn!(
                     "{} returned {} — retrying ({}/3)",
                     self.label(),
@@ -559,32 +595,37 @@ impl AiProvider for OpenAiCompatProvider {
             return Err(anyhow!(err_msg));
         };
 
-        let mut stream = resp.bytes_stream().eventsource();
-        let done = done_payload();
+        let stream = super::sse::sse_data_stream(resp.bytes_stream());
+        futures_util::pin_mut!(stream);
+        let mut final_usage: (Option<u32>, Option<u32>, Option<u32>) = (None, None, None);
 
         loop {
             tokio::select! {
                 _ = &mut cancel_rx => {
                     tracing::info!("{} generation cancelled", self.label());
-                    let _ = event_tx.send(done).await;
+                    let _ = event_tx.send(done_payload()).await;
                     return Ok(());
                 }
                 event_opt = stream.next() => {
                     match event_opt {
-                        Some(Ok(event)) => {
-                            if event.data == "[DONE]" {
-                                let _ = event_tx.send(done).await;
+                        Some(Ok(data)) => {
+                            if data == "[DONE]" {
+                                let _ = event_tx.send(StreamEventPayload::Done {
+                                    prompt_tokens: final_usage.0,
+                                    completion_tokens: final_usage.1,
+                                    total_tokens: final_usage.2,
+                                }).await;
                                 break;
                             }
 
-                            if let Ok(parsed) = serde_json::from_str::<Value>(&event.data) {
+                            if let Ok(parsed) = serde_json::from_str::<Value>(&data) {
                                 // Some providers report mid-stream failures as an
                                 // SSE data event with HTTP 200, e.g. OpenRouter.
                                 if parsed.get("error").is_some() {
                                     let message = super::format_provider_error(
                                         self.label(),
                                         None,
-                                        &event.data,
+                                        &data,
                                     );
                                     let _ = event_tx
                                         .send(StreamEventPayload::Error { message })
@@ -606,12 +647,7 @@ impl AiProvider for OpenAiCompatProvider {
                                     let total_tokens = usage["total_tokens"].as_u64().map(|v| v as u32);
 
                                     if prompt_tokens.is_some() || completion_tokens.is_some() {
-                                        let _ = event_tx.send(StreamEventPayload::Done {
-                                            prompt_tokens,
-                                            completion_tokens,
-                                            total_tokens,
-                                        }).await;
-                                        break;
+                                        final_usage = (prompt_tokens, completion_tokens, total_tokens);
                                     }
                                 }
                             }
@@ -623,7 +659,11 @@ impl AiProvider for OpenAiCompatProvider {
                             break;
                         }
                         None => {
-                            let _ = event_tx.send(done).await;
+                            let _ = event_tx.send(StreamEventPayload::Done {
+                                prompt_tokens: final_usage.0,
+                                completion_tokens: final_usage.1,
+                                total_tokens: final_usage.2,
+                            }).await;
                             break;
                         }
                     }
@@ -671,5 +711,42 @@ mod tests {
         let model = OpenAiCompatProvider::model_from_opencode_go(text_only);
         assert!(!model.supports_vision);
         assert!(model.pricing.is_none());
+    }
+
+    #[test]
+    fn filters_openai_chat_models_and_detects_vision() {
+        let make = |id: &str| {
+            serde_json::from_str::<CompatModelItem>(&format!(r#"{{"id":"{id}"}}"#)).unwrap()
+        };
+
+        let gpt4o = OpenAiCompatProvider::model_from_openai(make("gpt-4o")).unwrap();
+        assert!(gpt4o.supports_vision);
+        let gpt41 = OpenAiCompatProvider::model_from_openai(make("gpt-4.1-mini")).unwrap();
+        assert!(gpt41.supports_vision);
+        let gpt5 = OpenAiCompatProvider::model_from_openai(make("gpt-5")).unwrap();
+        assert!(gpt5.supports_vision);
+        let o3 = OpenAiCompatProvider::model_from_openai(make("o3")).unwrap();
+        assert!(o3.supports_vision);
+        let o4_mini = OpenAiCompatProvider::model_from_openai(make("o4-mini")).unwrap();
+        assert!(o4_mini.supports_vision);
+        let o3_mini = OpenAiCompatProvider::model_from_openai(make("o3-mini")).unwrap();
+        assert!(!o3_mini.supports_vision);
+
+        assert!(OpenAiCompatProvider::model_from_openai(make("gpt-4o-realtime-preview")).is_none());
+        assert!(OpenAiCompatProvider::model_from_openai(make("gpt-4o-transcribe")).is_none());
+        assert!(OpenAiCompatProvider::model_from_openai(make("gpt-4o-mini-tts")).is_none());
+        assert!(OpenAiCompatProvider::model_from_openai(make("gpt-image-1")).is_none());
+        assert!(OpenAiCompatProvider::model_from_openai(make("text-embedding-3-large")).is_none());
+    }
+
+    #[test]
+    fn detects_modern_local_vision_models() {
+        assert!(looks_like_vision_model("gemma3:12b"));
+        assert!(looks_like_vision_model("qwen2.5-vl:7b"));
+        assert!(looks_like_vision_model("qwen3-vl:8b"));
+        assert!(looks_like_vision_model("mistral-small3.1:24b"));
+        assert!(looks_like_vision_model("llava:latest"));
+        assert!(!looks_like_vision_model("llama3.2:3b"));
+        assert!(!looks_like_vision_model("deepseek-r1:14b"));
     }
 }

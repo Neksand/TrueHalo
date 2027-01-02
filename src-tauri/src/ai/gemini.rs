@@ -4,7 +4,6 @@ use super::types::{
 };
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
-use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
@@ -13,20 +12,14 @@ use tokio::sync::{mpsc, oneshot};
 
 pub struct GeminiProvider {
     api_key: String,
-    client: reqwest::Client,
+    client: &'static reqwest::Client,
 }
 
 impl GeminiProvider {
     pub fn new(api_key: String) -> Self {
         Self {
             api_key,
-            client: reqwest::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(15))
-                // Inactivity timeout: SSE responses can legitimately run for
-                // minutes, so do not cap the total request duration.
-                .read_timeout(std::time::Duration::from_secs(120))
-                .build()
-                .unwrap_or_default(),
+            client: super::cloud_http_client(),
         }
     }
 
@@ -61,9 +54,16 @@ struct GeminiModelItem {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GeminiChatPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system_instruction: Option<GeminiSystemInstruction>,
     contents: Vec<GeminiContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     generation_config: Option<GeminiGenerationConfig>,
+}
+
+#[derive(Serialize)]
+struct GeminiSystemInstruction {
+    parts: Vec<Value>,
 }
 
 #[derive(Serialize)]
@@ -80,39 +80,57 @@ struct GeminiContent {
     parts: Vec<Value>,
 }
 
-fn convert_gemini_messages(messages: Vec<ChatMessage>) -> Vec<GeminiContent> {
-    messages
-        .into_iter()
-        .map(|msg| {
-            let role = match msg.role {
-                MessageRole::User => "user",
-                MessageRole::Assistant => "model",
-                MessageRole::System => "user",
+fn convert_gemini_messages(
+    messages: Vec<ChatMessage>,
+) -> (Option<GeminiSystemInstruction>, Vec<GeminiContent>) {
+    let mut system_parts: Vec<Value> = Vec::new();
+    let mut contents: Vec<GeminiContent> = Vec::new();
+
+    for msg in messages {
+        if msg.role == MessageRole::System {
+            for part in msg.content {
+                if let ContentPart::Text { text } = part {
+                    if !text.trim().is_empty() {
+                        system_parts.push(serde_json::json!({ "text": text }));
+                    }
+                }
             }
-            .to_string();
+            continue;
+        }
 
-            let parts: Vec<Value> = msg
-                .content
-                .into_iter()
-                .map(|part| match part {
-                    ContentPart::Text { text } => serde_json::json!({
-                        "text": text
-                    }),
-                    ContentPart::ImageUrl { url } => serde_json::json!({
-                        "text": format!("[Attached image URL: {}]", url)
-                    }),
-                    ContentPart::ImageBase64 { media_type, data } => serde_json::json!({
-                        "inline_data": {
-                            "mime_type": media_type,
-                            "data": data
-                        }
-                    }),
-                })
-                .collect();
+        let role = match msg.role {
+            MessageRole::User => "user",
+            MessageRole::Assistant => "model",
+            MessageRole::System => unreachable!(),
+        }
+        .to_string();
 
-            GeminiContent { role, parts }
-        })
-        .collect()
+        let parts: Vec<Value> = msg
+            .content
+            .into_iter()
+            .map(|part| match part {
+                ContentPart::Text { text } => serde_json::json!({
+                    "text": text
+                }),
+                ContentPart::ImageUrl { url } => serde_json::json!({
+                    "text": format!("[Attached image URL: {}]", url)
+                }),
+                ContentPart::ImageBase64 { media_type, data } => serde_json::json!({
+                    "inline_data": {
+                        "mime_type": media_type,
+                        "data": data
+                    }
+                }),
+            })
+            .collect();
+
+        contents.push(GeminiContent { role, parts });
+    }
+
+    let system_instruction = (!system_parts.is_empty()).then_some(GeminiSystemInstruction {
+        parts: system_parts,
+    });
+    (system_instruction, contents)
 }
 
 #[async_trait]
@@ -185,8 +203,10 @@ impl AiProvider for GeminiProvider {
             clean_model
         );
 
+        let (system_instruction, contents) = convert_gemini_messages(request.messages);
         let payload = GeminiChatPayload {
-            contents: convert_gemini_messages(request.messages),
+            system_instruction,
+            contents,
             generation_config: if request.temperature.is_some() || request.max_tokens.is_some() {
                 Some(GeminiGenerationConfig {
                     temperature: request.temperature,
@@ -197,17 +217,40 @@ impl AiProvider for GeminiProvider {
             },
         };
 
-        let resp = self
-            .client
-            .post(&url)
-            .headers(self.headers()?)
-            .json(&payload)
-            .send()
-            .await
-            .context("Failed to send request to Gemini API")?;
+        let done_payload = || StreamEventPayload::Done {
+            prompt_tokens: None,
+            completion_tokens: None,
+            total_tokens: None,
+        };
 
-        if !resp.status().is_success() {
+        let mut attempts = 0;
+        let resp = loop {
+            attempts += 1;
+            let resp = self
+                .client
+                .post(&url)
+                .headers(self.headers()?)
+                .json(&payload)
+                .send()
+                .await
+                .context("Failed to send request to Gemini API")?;
+
             let status = resp.status();
+            if status.is_success() {
+                break resp;
+            }
+            if super::is_transient_status(status.as_u16()) && attempts < 3 {
+                tracing::warn!("Gemini returned {} — retrying ({}/3)", status, attempts + 1);
+                tokio::select! {
+                    _ = &mut cancel_rx => {
+                        let _ = event_tx.send(done_payload()).await;
+                        return Ok(());
+                    }
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(700 * attempts)) => {}
+                }
+                continue;
+            }
+
             let err_body = resp.text().await.unwrap_or_default();
             let err_msg = super::format_provider_error("Gemini", Some(status.as_u16()), &err_body);
             let _ = event_tx
@@ -216,28 +259,28 @@ impl AiProvider for GeminiProvider {
                 })
                 .await;
             return Err(anyhow!(err_msg));
-        }
+        };
 
-        let mut stream = resp.bytes_stream().eventsource();
+        let stream = super::sse::sse_data_stream(resp.bytes_stream());
+        futures_util::pin_mut!(stream);
+        // Gemini includes usageMetadata on every SSE chunk; wait until EOF
+        // before emitting Done so responses are not truncated after chunk 1.
+        let mut final_usage: (Option<u32>, Option<u32>, Option<u32>) = (None, None, None);
 
         loop {
             tokio::select! {
                 _ = &mut cancel_rx => {
                     tracing::info!("Gemini stream cancelled by user");
-                    let _ = event_tx.send(StreamEventPayload::Done {
-                        prompt_tokens: None,
-                        completion_tokens: None,
-                        total_tokens: None,
-                    }).await;
+                    let _ = event_tx.send(done_payload()).await;
                     return Ok(());
                 }
                 event_opt = stream.next() => {
                     match event_opt {
-                        Some(Ok(event)) => {
-                            if let Ok(parsed) = serde_json::from_str::<Value>(&event.data) {
+                        Some(Ok(data)) => {
+                            if let Ok(parsed) = serde_json::from_str::<Value>(&data) {
                                 if parsed.get("error").is_some() {
                                     let message =
-                                        super::format_provider_error("Gemini", None, &event.data);
+                                        super::format_provider_error("Gemini", None, &data);
                                     let _ = event_tx
                                         .send(StreamEventPayload::Error { message })
                                         .await;
@@ -266,12 +309,7 @@ impl AiProvider for GeminiProvider {
                                     let total_tokens = usage["totalTokenCount"].as_u64().map(|v| v as u32);
 
                                     if prompt_tokens.is_some() || completion_tokens.is_some() {
-                                        let _ = event_tx.send(StreamEventPayload::Done {
-                                            prompt_tokens,
-                                            completion_tokens,
-                                            total_tokens,
-                                        }).await;
-                                        break;
+                                        final_usage = (prompt_tokens, completion_tokens, total_tokens);
                                     }
                                 }
                             }
@@ -284,9 +322,9 @@ impl AiProvider for GeminiProvider {
                         }
                         None => {
                             let _ = event_tx.send(StreamEventPayload::Done {
-                                prompt_tokens: None,
-                                completion_tokens: None,
-                                total_tokens: None,
+                                prompt_tokens: final_usage.0,
+                                completion_tokens: final_usage.1,
+                                total_tokens: final_usage.2,
                             }).await;
                             break;
                         }
@@ -296,5 +334,42 @@ impl AiProvider for GeminiProvider {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_system_instructions_separately_from_contents() {
+        let messages = vec![
+            ChatMessage {
+                role: MessageRole::System,
+                content: vec![ContentPart::Text {
+                    text: "Be concise.".to_string(),
+                }],
+            },
+            ChatMessage {
+                role: MessageRole::User,
+                content: vec![ContentPart::Text {
+                    text: "Hello".to_string(),
+                }],
+            },
+            ChatMessage {
+                role: MessageRole::Assistant,
+                content: vec![ContentPart::Text {
+                    text: "Hi!".to_string(),
+                }],
+            },
+        ];
+
+        let (system_instruction, contents) = convert_gemini_messages(messages);
+        let sys = system_instruction.expect("expected system_instruction");
+        assert_eq!(sys.parts.len(), 1);
+        assert_eq!(sys.parts[0]["text"], "Be concise.");
+        assert_eq!(contents.len(), 2);
+        assert_eq!(contents[0].role, "user");
+        assert_eq!(contents[1].role, "model");
     }
 }

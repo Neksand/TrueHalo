@@ -38,8 +38,11 @@ pub async fn list_models(
         return client.list_models().await.map_err(|e| e.to_string());
     }
 
-    let api_key =
-        keychain::get_credential(&provider).map_err(|err| keychain_error(&provider, err))?;
+    let read_provider = provider.clone();
+    let api_key = tokio::task::spawn_blocking(move || keychain::get_credential(&read_provider))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|err| keychain_error(&provider, err))?;
 
     let client = get_provider(&provider, api_key).map_err(|e| e.to_string())?;
     client.list_models().await.map_err(|e| {
@@ -71,15 +74,19 @@ pub async fn start_stream(
     let stream_id = request.stream_id.clone();
 
     // Local servers need no API key.
-    let client: Box<dyn crate::ai::provider::AiProvider> =
-        if provider_name.eq_ignore_ascii_case("local") {
-            let endpoint = local_endpoint(&state.db);
-            crate::ai::get_local_provider(endpoint, String::new())
-        } else {
-            let api_key = keychain::get_credential(&provider_name)
-                .map_err(|err| keychain_error(&provider_name, err))?;
-            get_provider(&provider_name, api_key).map_err(|e| e.to_string())?
-        };
+    let client: Box<dyn crate::ai::provider::AiProvider> = if provider_name
+        .eq_ignore_ascii_case("local")
+    {
+        let endpoint = local_endpoint(&state.db);
+        crate::ai::get_local_provider(endpoint, String::new())
+    } else {
+        let read_provider = provider_name.clone();
+        let api_key = tokio::task::spawn_blocking(move || keychain::get_credential(&read_provider))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|err| keychain_error(&provider_name, err))?;
+        get_provider(&provider_name, api_key).map_err(|e| e.to_string())?
+    };
 
     let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
     let (event_tx, mut event_rx) = mpsc::channel::<StreamEventPayload>(64);

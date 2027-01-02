@@ -84,20 +84,20 @@ ok "Current designated requirement:"
 codesign -d -r- "${APP_PATH}" 2>&1 | sed 's/^/    /'
 
 # ---------------------------------------------------------------------------
-# 4. Optional install.
+# 4. Optional DMG & install.
 # ---------------------------------------------------------------------------
-if [ "${DO_INSTALL}" = "1" ]; then
-  if [ "${DO_DMG}" = "1" ]; then
-    info "Creating the DMG..."
-    DMG_DIR="$(mktemp -d)"
-    cp -R "${APP_PATH}" "${DMG_DIR}/"
-    ln -s /Applications "${DMG_DIR}/Applications"
-    hdiutil create -volname "TrueHalo" -srcfolder "${DMG_DIR}" -ov -format ULFO \
-      "TrueHalo-${VERSION}-Installer.dmg" >/dev/null
-    rm -rf "${DMG_DIR}"
-    ok "DMG: TrueHalo-${VERSION}-Installer.dmg"
-  fi
+if [ "${DO_DMG}" = "1" ]; then
+  info "Creating the DMG..."
+  DMG_DIR="$(mktemp -d)"
+  cp -R "${APP_PATH}" "${DMG_DIR}/"
+  ln -s /Applications "${DMG_DIR}/Applications"
+  hdiutil create -volname "TrueHalo" -srcfolder "${DMG_DIR}" -ov -format ULFO \
+    "TrueHalo-${VERSION}-Installer.dmg" >/dev/null
+  rm -rf "${DMG_DIR}"
+  ok "DMG: TrueHalo-${VERSION}-Installer.dmg"
+fi
 
+if [ "${DO_INSTALL}" = "1" ]; then
   if [ "${RESET_TCC}" = "1" ]; then
     info "Resetting the TCC record for ScreenCapture..."
     tccutil reset ScreenCapture "${BUNDLE_ID}" 2>/dev/null || \

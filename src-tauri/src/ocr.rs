@@ -1,16 +1,16 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::path::{Path, PathBuf};
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use std::time::Duration;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 use tokio::process::Command;
 
 /// Recognize text in a captured screenshot with the OS OCR engine.
 ///
 /// macOS uses Vision (`VNRecognizeTextRequest`) through the built-in JXA
-/// Objective-C bridge; Windows uses `Windows.Media.Ocr` through PowerShell.
-/// Both run entirely on the device — the screenshot never leaves the machine
-/// for OCR.
+/// Objective-C bridge; Windows uses `Windows.Media.Ocr` through PowerShell;
+/// Linux uses `tesseract` when installed. All run entirely on the device —
+/// the screenshot never leaves the machine for OCR.
 pub async fn recognize(base64_data: &str, media_type: &str) -> Result<String, String> {
     let decoded = STANDARD
         .decode(base64_data)
@@ -167,16 +167,51 @@ $result.Text
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+async fn recognize_file(path: &Path) -> Result<String, String> {
+    let output = match run_with_timeout(
+        Command::new("tesseract")
+            .arg(path)
+            .arg("stdout")
+            .args(["--psm", "3"]),
+    )
+    .await
+    {
+        Ok(output) => output,
+        Err(err) if err.contains("No such file or directory") || err.contains("not found") => {
+            return Err(
+                "Tesseract is not installed. Install tesseract-ocr to enable local OCR on Linux."
+                    .to_string(),
+            );
+        }
+        Err(err) => return Err(err),
+    };
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "Linux OCR (tesseract) failed".to_string()
+        } else {
+            stderr
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 async fn recognize_file(_path: &Path) -> Result<String, String> {
     Err("Local OCR is not supported on this platform".to_string())
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 async fn run_with_timeout(command: &mut Command) -> Result<std::process::Output, String> {
     command.kill_on_drop(true);
     match tokio::time::timeout(Duration::from_secs(15), command.output()).await {
         Ok(Ok(output)) => Ok(output),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err("OCR engine not found (No such file or directory)".to_string())
+        }
         Ok(Err(e)) => Err(format!("Could not start the OCR engine: {e}")),
         Err(_) => Err("OCR timed out".to_string()),
     }

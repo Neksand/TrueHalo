@@ -21,14 +21,20 @@ pub fn grab(options: &CaptureOptions, output: &Path) -> Result<bool> {
 }
 
 async fn grab_async(options: &CaptureOptions, output: &Path) -> Result<bool> {
-    let response = ashpd::desktop::screenshot::Screenshot::request()
+    let request = ashpd::desktop::screenshot::Screenshot::request()
         .interactive(options.interactive)
         .modal(true)
         .send()
         .await
-        .context("Screen capture needs xdg-desktop-portal running in your session")?
-        .response()
-        .context("The screenshot request was dismissed")?;
+        .context("Screen capture needs xdg-desktop-portal running in your session")?;
+
+    let response = match request.response() {
+        Ok(resp) => resp,
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => {
+            return Ok(false);
+        }
+        Err(err) => return Err(err).context("The screenshot request was dismissed"),
+    };
 
     let uri = response.uri().to_string();
     let path = uri
@@ -39,19 +45,30 @@ async fn grab_async(options: &CaptureOptions, output: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Minimal percent-decoding for `file://` URIs (`%20` etc.).
+/// Percent-decoding for `file://` URIs (`%20`, UTF-8 sequences, etc.).
 fn url_decode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let mut out = Vec::with_capacity(input.len());
     let mut bytes = input.as_bytes().iter();
     while let Some(&b) = bytes.next() {
         if b == b'%' {
-            let hi = bytes.next().copied().unwrap_or(b'0');
-            let lo = bytes.next().copied().unwrap_or(b'0');
-            let hex = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
-            out.push((hex(hi) << 4 | hex(lo)) as char);
+            let hi = bytes.next().copied();
+            let lo = bytes.next().copied();
+            let hex = |c: u8| (c as char).to_digit(16).map(|v| v as u8);
+            match (hi.and_then(hex), lo.and_then(hex)) {
+                (Some(h), Some(l)) => out.push((h << 4) | l),
+                _ => {
+                    out.push(b);
+                    if let Some(h) = hi {
+                        out.push(h);
+                    }
+                    if let Some(l) = lo {
+                        out.push(l);
+                    }
+                }
+            }
         } else {
-            out.push(b as char);
+            out.push(b);
         }
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }

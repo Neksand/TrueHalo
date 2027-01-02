@@ -2,12 +2,13 @@ import React, { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
+import { tauriApi } from "../../lib/tauri";
 
 interface MarkdownRendererProps {
   content: string;
 }
 
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) => {
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({ content }) => {
   return (
     <div className="prose prose-invert max-w-none text-sm leading-relaxed break-words">
       <ReactMarkdown
@@ -56,6 +57,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
                 href={href}
                 target="_blank"
                 rel="noreferrer"
+                onClick={(e) => {
+                  if (href && href.startsWith("https://")) {
+                    e.preventDefault();
+                    void tauriApi.openExternal(href);
+                  }
+                }}
                 className="text-halo-glow underline underline-offset-2 hover:text-halo-accent transition-colors"
               >
                 {children}
@@ -75,7 +82,8 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) =
       </ReactMarkdown>
     </div>
   );
-};
+});
+MarkdownRenderer.displayName = "MarkdownRenderer";
 
 interface CodeBlockProps {
   language: string;

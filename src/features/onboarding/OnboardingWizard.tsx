@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { tauriApi } from "../../lib/tauri";
 import { ModelInfo, ProviderId } from "../../lib/types";
-import { PROVIDERS, ProviderInfo } from "../../lib/providers";
+import { PROVIDERS, ProviderInfo, writeCatalog } from "../../lib/providers";
 
 interface OnboardingWizardProps {
   isOpen: boolean;
@@ -84,6 +84,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ isOpen, onCo
       if (!catalog.length) {
         throw new Error("The provider returned an empty model list.");
       }
+      await writeCatalog(provider.id, catalog).catch(() => {});
       setModels(catalog);
       const preferred = catalog.find((m) => m.id === provider.defaultModel);
       setSelectedModel(preferred?.id ?? catalog[0].id);
@@ -106,7 +107,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ isOpen, onCo
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Welcome to TrueHalo"
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+    >
       <div className="bg-surface-card border border-surface-border rounded-2xl w-full max-w-xl shadow-halo overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="px-6 pt-5 pb-4 border-b border-surface-border bg-surface-subtle/40">
@@ -200,9 +206,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ isOpen, onCo
                       Connect to {provider.name}
                     </h3>
                     <p className="text-[11px] text-slate-400 mt-1">
-                      No API key needed. Make sure Ollama is running
-                      (`ollama serve`), or point Settings at another
-                      OpenAI-compatible server later.
+                      No API key needed. Make sure Ollama is running (
+                      <code className="px-1 py-0.5 rounded bg-surface-deep border border-surface-border font-mono text-[10px] text-slate-300">
+                        ollama serve
+                      </code>
+                      ), or point Settings at another OpenAI-compatible server later.
                     </p>
                   </div>
                   <button

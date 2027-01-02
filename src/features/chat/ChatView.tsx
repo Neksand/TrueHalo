@@ -50,6 +50,7 @@ interface ChatViewProps {
   activeProvider: ProviderId;
   activeModel: string;
   settings: AppSettings;
+  isModalOpen: boolean;
   onToggleAlwaysOnTop: (value: boolean) => void;
   onOpenSettings: () => void;
   onRequirePermission: () => void;
@@ -163,10 +164,110 @@ const contentToText = (contentJson: string): string => {
 
 const exportTimestamp = (value: number): string => new Date(value).toLocaleString();
 
+interface MessageBubbleProps {
+  message: ChatMessage;
+  isCopied: boolean;
+  cost: number | null;
+  onCopy: (id: string, text: string) => void;
+}
+
+/**
+ * Memoized message bubble so typing in the composer or receiving deltas on the
+ * active message never re-renders or re-parses Markdown for earlier turns.
+ */
+const MessageBubble = React.memo<MessageBubbleProps>(({ message, isCopied, cost, onCopy }) => {
+  const isUser = message.role === "user";
+  const textContent = message.content.find((c) => c.type === "text")?.text || "";
+
+  return (
+    <div
+      className={`flex gap-3 max-w-3xl mx-auto ${
+        isUser ? "justify-end" : "justify-start"
+      }`}
+    >
+      {!isUser && (
+        <div className="w-7 h-7 rounded-lg overflow-hidden shrink-0 border border-halo-accent/30 shadow-halo-sm mt-0.5">
+          <img
+            src={logoImg}
+            alt="TrueHalo"
+            className="w-full h-full object-cover"
+          />
+        </div>
+      )}
+
+      <div
+        className={`selectable group relative max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+          isUser
+            ? "bg-halo-accent text-white font-medium rounded-tr-sm shadow-halo-sm"
+            : "bg-surface-card border border-surface-border text-slate-200 rounded-tl-sm shadow-halo-card"
+        }`}
+      >
+        {message.content.map((part, index) => {
+          if (part.type === "image_base64" && part.data) {
+            return (
+              <div key={index} className="mb-2 rounded-lg overflow-hidden border border-white/20 max-w-sm">
+                <img
+                  src={`data:${part.media_type};base64,${part.data}`}
+                  alt="Screenshot Attachment"
+                  className="max-h-60 w-auto object-contain rounded-lg"
+                />
+              </div>
+            );
+          }
+          return null;
+        })}
+
+        {isUser ? (
+          <div className="whitespace-pre-wrap">{textContent}</div>
+        ) : (
+          <>
+            <MarkdownRenderer content={textContent} />
+            {message.isStreaming && (
+              <span className="inline-block w-1.5 h-3.5 ml-1 bg-halo-accent animate-pulse align-middle" />
+            )}
+          </>
+        )}
+
+        {!isUser && textContent && !message.isStreaming && (
+          <div className="flex items-center gap-2 mt-2 pt-2 border-t border-surface-border/50 text-[11px] text-slate-400">
+            <button
+              onClick={() => onCopy(message.id, textContent)}
+              className="flex items-center gap-1 hover:text-slate-200 transition-colors"
+            >
+              {isCopied ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-400" />
+                  <span className="text-emerald-400">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+            {message.usage?.total_tokens ? (
+              <span
+                className="text-slate-500 font-mono"
+                title="Estimated from the provider's list price"
+              >
+                · {message.usage.total_tokens.toLocaleString("en-US")} tok ·{" "}
+                {formatUsd(cost)}
+              </span>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+MessageBubble.displayName = "MessageBubble";
+
 export const ChatView: React.FC<ChatViewProps> = ({
   activeProvider,
   activeModel,
   settings,
+  isModalOpen,
   onToggleAlwaysOnTop,
   onOpenSettings,
   onRequirePermission,
@@ -232,12 +333,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
   // The default comes from Settings → Screenshot input; the user picks per capture.
   const [sendAs, setSendAs] = useState<"image" | "text">("image");
 
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const renameCancelledRef = useRef(false);
   const sessionLoadRef = useRef(0);
   const activeStreamRef = useRef<string | null>(null);
+  const rafIdRef = useRef<number | null>(null);
 
   const loadSessions = useCallback(async (query: string) => {
     try {
@@ -400,8 +506,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
     void tauriApi
       .onHotkey("history:cleared", () => {
         sessionLoadRef.current += 1;
-        if (currentStreamId) {
-          void tauriApi.cancelStream(currentStreamId).catch(() => {});
+        if (activeStreamRef.current) {
+          void tauriApi.cancelStream(activeStreamRef.current).catch(() => {});
+        }
+        if (rafIdRef.current !== null) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = null;
         }
         activeStreamRef.current = null;
         setIsStreaming(false);
@@ -421,15 +531,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
       disposed = true;
       unlisten?.();
     };
-  }, [currentStreamId]);
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
+  }, []);
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, isStreaming]);
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  }, []);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    messagesEndRef.current?.scrollIntoView({ behavior });
+  }, []);
+
+  useEffect(() => {
+    if (isNearBottomRef.current) {
+      scrollToBottom(isStreaming ? "auto" : "smooth");
+    }
+  }, [messages, isStreaming, scrollToBottom]);
 
   // Adjust textarea height dynamically
   useEffect(() => {
@@ -731,6 +858,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
 
     const newHistory = [...messages, userMessage];
+    isNearBottomRef.current = true;
     setMessages([...newHistory, assistantMessage]);
     if (!overridePrompt) setInputPrompt("");
     setAttachedImage(null);
@@ -738,6 +866,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setIsStreaming(true);
 
     let accumulatedText = "";
+    let unlisten: (() => void) | null = null;
+
+    const cancelScheduledFlush = () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+
+    const flushDelta = () => {
+      rafIdRef.current = null;
+      const snapshot = accumulatedText;
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === assistantPlaceholderId
+            ? { ...msg, content: [{ type: "text", text: snapshot }] }
+            : msg,
+        ),
+      );
+    };
 
     // Persist whatever the model produced, including a partial answer that
     // was cut off by a provider error. Empty output is never saved.
@@ -763,23 +911,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
     };
 
     try {
-      const unlisten = await tauriApi.listenStream(
+      unlisten = await tauriApi.listenStream(
         streamId,
         (delta) => {
           accumulatedText += delta;
-          setMessages((prev) =>
-            prev.map((msg) => {
-              if (msg.id === assistantPlaceholderId) {
-                return {
-                  ...msg,
-                  content: [{ type: "text", text: accumulatedText }],
-                };
-              }
-              return msg;
-            })
-          );
+          if (rafIdRef.current === null) {
+            rafIdRef.current = requestAnimationFrame(flushDelta);
+          }
         },
         async (usage?: TokenUsage) => {
+          cancelScheduledFlush();
           const isCurrent = activeStreamRef.current === streamId;
           if (isCurrent) {
             activeStreamRef.current = null;
@@ -793,14 +934,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
             setMessages((prev) =>
               prev.filter((msg) => msg.id !== assistantPlaceholderId)
             );
-            unlisten();
+            unlisten?.();
             return;
           }
 
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantPlaceholderId
-                ? { ...msg, isStreaming: false, usage }
+                ? {
+                    ...msg,
+                    content: [{ type: "text", text: accumulatedText }],
+                    isStreaming: false,
+                    usage,
+                  }
                 : msg
             )
           );
@@ -808,9 +954,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
           // Save completed assistant message in SQLite
           await persistAssistant(usage);
 
-          unlisten();
+          unlisten?.();
         },
         async (error) => {
+          cancelScheduledFlush();
           const isCurrent = activeStreamRef.current === streamId;
           if (isCurrent) {
             activeStreamRef.current = null;
@@ -822,13 +969,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
             accumulatedText
               ? prev.map((msg) =>
                   msg.id === assistantPlaceholderId
-                    ? { ...msg, isStreaming: false }
+                    ? {
+                        ...msg,
+                        content: [{ type: "text", text: accumulatedText }],
+                        isStreaming: false,
+                      }
                     : msg
                 )
               : prev.filter((msg) => msg.id !== assistantPlaceholderId)
           );
           await persistAssistant();
-          unlisten();
+          unlisten?.();
         }
       );
 
@@ -877,17 +1028,33 @@ export const ChatView: React.FC<ChatViewProps> = ({
         messages: budgeted,
       });
     } catch (err) {
+      cancelScheduledFlush();
+      unlisten?.();
       activeStreamRef.current = null;
       setIsStreaming(false);
       setCurrentStreamId(null);
+      setMessages((prev) =>
+        accumulatedText
+          ? prev.map((msg) =>
+              msg.id === assistantPlaceholderId
+                ? {
+                    ...msg,
+                    content: [{ type: "text", text: accumulatedText }],
+                    isStreaming: false,
+                  }
+                : msg,
+            )
+          : prev.filter((msg) => msg.id !== assistantPlaceholderId),
+      );
       setErrorMessage(errorText(err, "Failed to start streaming"));
     }
   };
 
-  const handleStopGeneration = async () => {
-    if (!currentStreamId) return;
+  const handleStopGeneration = useCallback(async () => {
+    const streamId = activeStreamRef.current ?? currentStreamId;
+    if (!streamId) return;
     try {
-      await tauriApi.cancelStream(currentStreamId);
+      await tauriApi.cancelStream(streamId);
     } catch (e) {
       console.warn("Could not cancel generation:", e);
     } finally {
@@ -895,7 +1062,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setIsStreaming(false);
       setCurrentStreamId(null);
     }
-  };
+  }, [currentStreamId]);
+
+  useEffect(() => {
+    if (isModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      e.preventDefault();
+      if (isStreaming) {
+        void handleStopGeneration();
+      } else {
+        void tauriApi.quickHide();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isModalOpen, isStreaming, handleStopGeneration]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -904,23 +1088,23 @@ export const ChatView: React.FC<ChatViewProps> = ({
     } else if (e.key === "Escape") {
       e.preventDefault();
       if (isStreaming) {
-        handleStopGeneration();
+        void handleStopGeneration();
       } else {
-        handleQuickHide();
+        void handleQuickHide();
       }
     }
   };
 
-  const handleCopyMessage = (id: string, text: string) => {
+  const handleCopyMessage = useCallback((id: string, text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
-  };
+  }, []);
 
   const handleNewChat = () => {
     sessionLoadRef.current += 1;
     if (isStreaming) {
-      handleStopGeneration();
+      void handleStopGeneration();
     }
     setCurrentSessionId(crypto.randomUUID());
     setMessages([]);
@@ -929,10 +1113,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setExtractedText(null);
   };
 
-  const handleImageFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const attachImageFile = useCallback((file: File) => {
+    if (!file.type.startsWith("image/")) return;
     const reader = new FileReader();
     reader.onload = () => {
       setExtractedText(null);
@@ -969,11 +1151,51 @@ export const ChatView: React.FC<ChatViewProps> = ({
       probe.src = result;
     };
     reader.readAsDataURL(file);
+  }, []);
+
+  const handleImageFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) attachImageFile(file);
     e.target.value = "";
   };
 
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData.items);
+    const imageItem = items.find((item) => item.type.startsWith("image/"));
+    if (!imageItem) return;
+    const file = imageItem.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    attachImageFile(file);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+    e.preventDefault();
+    setIsDraggingOver(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setIsDraggingOver(false);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith("image/"));
+    if (file) attachImageFile(file);
+  };
+
   return (
-    <div className="flex-1 flex h-full overflow-hidden bg-transparent relative">
+    <div
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className={`flex-1 flex h-full overflow-hidden bg-transparent relative ${
+        isDraggingOver ? "ring-2 ring-inset ring-halo-accent/70" : ""
+      }`}
+    >
       {/* Sidebar: Conversation History Drawer */}
       {isSidebarOpen && (
         <aside className="w-64 border-r border-surface-border bg-surface-card/95 backdrop-blur-md flex flex-col z-20 animate-in slide-in-from-left-4 duration-150">
@@ -1109,24 +1331,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
               ))
             )}
           </div>
+        </aside>
+      )}
 
-          {toast && (
-            <div className="m-2 p-2 rounded-lg border border-emerald-800/40 bg-emerald-950/30">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-200">
-                <Check className="w-3 h-3" />
-                {toast.text}
-              </div>
-              {toast.detail && (
-                <div
-                  className="text-[10px] text-emerald-200/60 break-all mt-1"
-                  title={toast.detail}
-                >
-                  {toast.detail}
-                </div>
-              )}
+      {toast && (
+        <div className="fixed bottom-24 right-4 z-30 max-w-xs p-2.5 rounded-lg border border-emerald-800/60 bg-[#0d1614]/95 shadow-halo-card">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-200">
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            <span>{toast.text}</span>
+          </div>
+          {toast.detail && (
+            <div
+              className="text-[10px] text-emerald-200/70 break-all mt-1"
+              title={toast.detail}
+            >
+              {toast.detail}
             </div>
           )}
-        </aside>
+        </div>
       )}
 
       {/* Main Chat Container */}
@@ -1245,7 +1467,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </header>
 
         {/* Message Area */}
-        <div className="flex-1 overflow-y-auto px-4 py-6 space-y-6">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleMessagesScroll}
+          className="flex-1 overflow-y-auto px-4 py-6 space-y-6"
+        >
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-4 select-none max-w-md mx-auto">
               <div className="relative mb-5 group">
@@ -1291,97 +1517,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </div>
             </div>
           ) : (
-            messages.map((message) => {
-              const isUser = message.role === "user";
-              const textContent =
-                message.content.find((c) => c.type === "text")?.text || "";
-
-              return (
-                <div
-                  key={message.id}
-                  className={`flex gap-3 max-w-3xl mx-auto ${
-                    isUser ? "justify-end" : "justify-start"
-                  }`}
-                >
-                  {!isUser && (
-                    <div className="w-7 h-7 rounded-lg overflow-hidden shrink-0 border border-halo-accent/30 shadow-halo-sm mt-0.5">
-                      <img
-                        src={logoImg}
-                        alt="TrueHalo"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  )}
-
-                  <div
-                    className={`selectable group relative max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed ${
-                      isUser
-                        ? "bg-halo-accent text-white font-medium rounded-tr-sm shadow-halo-sm"
-                        : "bg-surface-card border border-surface-border text-slate-200 rounded-tl-sm shadow-halo-card"
-                    }`}
-                  >
-                    {/* Multimodal image preview if attached */}
-                    {message.content.map((part, index) => {
-                      if (part.type === "image_base64" && part.data) {
-                        return (
-                          <div key={index} className="mb-2 rounded-lg overflow-hidden border border-white/20 max-w-sm">
-                            <img
-                              src={`data:${part.media_type};base64,${part.data}`}
-                              alt="Screenshot Attachment"
-                              className="max-h-60 w-auto object-contain rounded-lg"
-                            />
-                          </div>
-                        );
-                      }
-                      return null;
-                    })}
-
-                    {/* Message Text */}
-                    {isUser ? (
-                      <div className="whitespace-pre-wrap">{textContent}</div>
-                    ) : (
-                      <>
-                        <MarkdownRenderer content={textContent} />
-                        {message.isStreaming && (
-                          <span className="inline-block w-1.5 h-3.5 ml-1 bg-halo-accent animate-pulse align-middle" />
-                        )}
-                      </>
-                    )}
-
-                    {/* Actions for assistant messages */}
-                    {!isUser && textContent && !message.isStreaming && (
-                      <div className="flex items-center gap-2 mt-2 pt-2 border-t border-surface-border/50 text-[11px] text-slate-400">
-                        <button
-                          onClick={() => handleCopyMessage(message.id, textContent)}
-                          className="flex items-center gap-1 hover:text-slate-200 transition-colors"
-                        >
-                          {copiedId === message.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-400" />
-                              <span className="text-emerald-400">Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                        {message.usage?.total_tokens ? (
-                          <span
-                            className="text-slate-500 font-mono"
-                            title="Estimated from the provider's list price"
-                          >
-                            · {message.usage.total_tokens.toLocaleString("en-US")} tok ·{" "}
-                            {formatUsd(costForUsage(message.usage))}
-                          </span>
-                        ) : null}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })
+            messages.map((message) => (
+              <MessageBubble
+                key={message.id}
+                message={message}
+                isCopied={copiedId === message.id}
+                cost={costForUsage(message.usage)}
+                onCopy={handleCopyMessage}
+              />
+            ))
           )}
           <div ref={messagesEndRef} />
         </div>
@@ -1591,10 +1735,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
               value={inputPrompt}
               onChange={(e) => setInputPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
               placeholder={
                 attachedImage
                   ? "Ask about this screenshot..."
-                  : "Ask anything or press Shift+Enter for new line..."
+                  : "Ask anything, paste an image, or press Shift+Enter for new line..."
               }
               rows={1}
               className="flex-1 bg-transparent text-xs text-slate-100 placeholder-slate-500 outline-none resize-none py-1.5 px-1 max-h-44"

@@ -24,7 +24,7 @@ export const PROVIDERS: ProviderInfo[] = [
   {
     id: "gemini",
     name: "Google Gemini",
-    defaultModel: "gemini-1.5-flash",
+    defaultModel: "gemini-2.5-flash",
     keyUrl: "https://aistudio.google.com/app/apikey",
     blurb: "Fast multimodal models from Google AI Studio.",
   },

@@ -348,6 +348,7 @@ export const App: React.FC = () => {
         activeProvider={activeProvider}
         activeModel={activeModel}
         settings={settings}
+        isModalOpen={isSettingsOpen || isOnboardingOpen || isPermissionOpen}
         onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onRequirePermission={() => {

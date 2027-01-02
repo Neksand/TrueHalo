@@ -9,7 +9,21 @@
     "type": "git",
     "url": "git+https://github.com/Neksand/TrueHalo.git"
   },
-  "homepage": "https://github.com/Neksand/TrueHalo#readme",
+  "homepage": "https://neksand.github.io/TrueHalo/",
+  "keywords": [
+    "ai",
+    "overlay",
+    "tauri",
+    "rust",
+    "screen-capture",
+    "ocr",
+    "ollama",
+    "openrouter",
+    "openai",
+    "gemini",
+    "privacy",
+    "desktop"
+  ],
   "bugs": {
     "url": "https://github.com/Neksand/TrueHalo/issues"
   },
