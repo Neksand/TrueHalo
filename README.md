@@ -36,8 +36,8 @@ Press a hotkey, grab a region or run on-device OCR, and get a fast streaming ans
 
 | Platform | Package | Install |
 |---|---|---|
-| **macOS 13+** (Apple Silicon) | `TrueHalo-0.4.4-Installer.dmg` (8.6 MB) | [Download from Releases](https://github.com/Neksand/TrueHalo/releases/latest) |
-| **Windows 10 2004+ / 11** (x64) | `TrueHalo_0.4.4_x64-setup.exe` (3.8 MB) | [Download from Releases](https://github.com/Neksand/TrueHalo/releases/latest) |
+| **macOS 13+** (Apple Silicon) | `TrueHalo-0.5.0-Installer.dmg` (8.6 MB) | [Download from Releases](https://github.com/Neksand/TrueHalo/releases/latest) |
+| **Windows 10 2004+ / 11** (x64) | `TrueHalo_0.5.0_x64-setup.exe` (3.8 MB) | [Download from Releases](https://github.com/Neksand/TrueHalo/releases/latest) |
 | **Linux** (Ubuntu 22.04+ / Debian 12+ x64) | `.deb` (5.7 MB) · `.AppImage` | [Download from Releases](https://github.com/Neksand/TrueHalo/releases/latest) |
 | **Arch Linux** (AUR) | [`truehalo-bin`](https://aur.archlinux.org/packages/truehalo-bin) | `yay -S truehalo-bin` |
 
@@ -58,7 +58,7 @@ Press a hotkey, grab a region or run on-device OCR, and get a fast streaming ans
 <details>
 <summary><b>Windows first-run notes</b> (SmartScreen &amp; capture exclusion)</summary>
 
-1. Run `TrueHalo_0.4.4_x64-setup.exe` (WebView2 is fetched automatically if missing).
+1. Run `TrueHalo_0.5.0_x64-setup.exe` (WebView2 is fetched automatically if missing).
 2. If SmartScreen says *"Windows protected your PC"*, click **More info → Run anyway** (no commercial Authenticode certificate yet).
 3. Screen-recording exclusion requires Windows 10 2004+ (build 19041+). While enabled, the overlay stays opaque so recordings show the desktop instead of a black box.
 
@@ -67,7 +67,7 @@ Press a hotkey, grab a region or run on-device OCR, and get a fast streaming ans
 <details>
 <summary><b>Linux first-run notes</b> (Portal capture, keyring &amp; optional OCR)</summary>
 
-1. `.deb`: `sudo apt install ./TrueHalo_0.4.4_amd64.deb` · AppImage: `chmod +x TrueHalo_0.4.4_amd64.AppImage && ./TrueHalo_0.4.4_amd64.AppImage`.
+1. `.deb`: `sudo apt install ./TrueHalo_0.5.0_amd64.deb` · AppImage: `chmod +x TrueHalo_0.5.0_amd64.AppImage && ./TrueHalo_0.5.0_amd64.AppImage`.
 2. Screenshots go through `xdg-desktop-portal` (built into GNOME/KDE).
 3. API keys use Secret Service (GNOME Keyring / KWallet), falling back to `0600` files in `~/.local/share/truehalo/credentials/`.
 4. On-device OCR uses Tesseract when installed (`sudo apt install tesseract-ocr`).
@@ -197,7 +197,7 @@ flowchart LR
 
 ## Changelog & Roadmap
 
-Latest published release: **v0.4.4** — see full history and unreleased changes in [CHANGELOG.md](CHANGELOG.md).
+Latest published release: **v0.5.0** — see full history and unreleased changes in [CHANGELOG.md](CHANGELOG.md).
 
 **Shipped:**
 - [x] macOS (arm64), Windows (x64), and Linux (x64 `.deb` / `.AppImage` / AUR)

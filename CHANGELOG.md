@@ -6,6 +6,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.5.0] — 2027-01-02
+
 ### Security
 - Replaced `eventsource-stream` 0.2.3 (RUSTSEC-2026-0733, panic on leading UTF-8 BOM) with an
   in-house incremental byte-level SSE parser (`src-tauri/src/ai/sse.rs`).
@@ -243,7 +245,8 @@ First public release.
 - Duplicate hotkey listeners no longer trigger two parallel captures.
 - API key status checks no longer raise the macOS login-password dialog.
 
-[Unreleased]: https://github.com/Neksand/TrueHalo/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/Neksand/TrueHalo/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Neksand/TrueHalo/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/Neksand/TrueHalo/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/Neksand/TrueHalo/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/Neksand/TrueHalo/compare/v0.4.1...v0.4.2
