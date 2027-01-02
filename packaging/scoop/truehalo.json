@@ -1,12 +1,12 @@
 {
-  "version": "0.4.4",
+  "version": "0.5.0",
   "description": "Native, privacy-first AI screen overlay powered by Rust and Tauri 2",
   "homepage": "https://neksand.github.io/TrueHalo/",
   "license": "GPL-3.0-only",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/Neksand/TrueHalo/releases/download/v0.4.4/TrueHalo_0.4.4_x64-setup.exe#/dl.7z",
-      "hash": "b43a7037b555084270654244343e7680fbfca4e06f5a38a5a37c4aef74b30dab"
+      "url": "https://github.com/Neksand/TrueHalo/releases/download/v0.5.0/TrueHalo_0.5.0_x64-setup.exe#/dl.7z",
+      "hash": "5ed3d420a069b9bccae96d1d3bece61dc4139e96a032e2152d9cc941905134b1"
     }
   },
   "installer": {

@@ -1,6 +1,6 @@
 cask "truehalo" do
-  version "0.4.4"
-  sha256 "f8477304557d79dd794b3fb2656d4554be77cc554bd5ce21b8272cab439b0cfb"
+  version "0.5.0"
+  sha256 "d9adaa6e5e6a038682ab23b20ab74ce5a48742cb43c819e02d2c3d7a889d6360"
 
   url "https://github.com/Neksand/TrueHalo/releases/download/v#{version}/TrueHalo-#{version}-Installer.dmg"
   name "TrueHalo"
